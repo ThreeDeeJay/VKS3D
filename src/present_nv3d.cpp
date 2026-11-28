@@ -816,6 +816,7 @@ struct Nv3dCreateReq
     uint32_t         app_w, app_h;
     bool             tracked;
     bool             recreate;
+    bool             want_host;   /* host-window mode requested (window picked after the app-ready wait) */
     HWND             host_hwnd;   /* non-NULL = D3D9 FSE device on the game window */
 };
 
@@ -854,7 +855,7 @@ static bool nv3d_fso_disabled(void)
  *   0    separate NV3D popup window (works with fullscreen optimizations enabled)
  *   1    D3D9 FSE device on the game's own window (needed for true exclusive fullscreen)
  *   auto = 1 only if "Disable fullscreen optimizations" is set for the exe, else 0 */
-static HWND nv3d_pick_host_window(StereoDevice *sd)
+static bool nv3d_want_host_window(StereoDevice *sd)
 {
     char mode[24] = "auto";
     char tmp[24];
@@ -872,29 +873,23 @@ static HWND nv3d_pick_host_window(StereoDevice *sd)
     else
         want = fso_off;
 
-    Nv3dFindCtx c;
-    c.pid = GetCurrentProcessId(); c.popup = NULL; c.host = NULL; c.best = 0;
-    EnumWindows(nv3d_enum_cb, (LPARAM)&c);
-
-    NV3D_LOG("window mode request: nv3d_host_window='%s' fullscreen-optimizations-disabled=%d -> %s (game window %p)",
-             mode, fso_off ? 1 : 0, want ? "HOST WINDOW" : "POPUP", (void *)c.host);
-    if (want && !c.host)
-    {
-        NV3D_LOG("no game window found - using popup mode");
-        return NULL;
-    }
-    return want ? c.host : NULL;
+    NV3D_LOG("window mode request: nv3d_host_window='%s' fullscreen-optimizations-disabled=%d -> %s",
+             mode, fso_off ? 1 : 0, want ? "HOST WINDOW (game window is picked once it exists)" : "POPUP");
+    return want;
 }
 
 /* Give a freshly started app a moment to become visible and foreground before NV3D engages. */
-static void nv3d_wait_for_app_window(void)
+static HWND nv3d_wait_for_app_window(void)
 {
     const DWORD self = GetCurrentProcessId();
+    HWND last_host = NULL;
     for (int i = 0; i < 60; i++)             /* up to ~3 s */
     {
         Nv3dFindCtx c;
         c.pid = self; c.popup = NULL; c.host = NULL; c.best = 0;
         EnumWindows(nv3d_enum_cb, (LPARAM)&c);
+        if (c.host)
+            last_host = c.host;
         if (c.host && IsWindowVisible(c.host) && !IsIconic(c.host))
         {
             HWND fg = GetForegroundWindow();
@@ -903,12 +898,13 @@ static void nv3d_wait_for_app_window(void)
             if (fg_pid == self || i >= 40)
             {
                 NV3D_LOG("app window %p ready (foreground=%d) after %d ms", (void *)c.host, fg_pid == self ? 1 : 0, i * 50);
-                return;
+                return c.host;
             }
         }
         Sleep(50);
     }
-    NV3D_LOG("app window wait timed out - continuing");
+    NV3D_LOG("app window wait timed out - continuing (window %p)", (void *)last_host);
+    return last_host;
 }
 
 static void nv3d_shutdown_global(void)
@@ -944,7 +940,15 @@ static DWORD WINAPI nv3d_create_proc(LPVOID arg)
     if (rq->recreate)
         nv3d_shutdown_global();
 
-    nv3d_wait_for_app_window();
+    HWND app_wnd = nv3d_wait_for_app_window();
+    if (rq->want_host)
+    {
+        rq->host_hwnd = app_wnd;
+        if (app_wnd)
+            NV3D_LOG("create: host window %p selected", (void *)app_wnd);
+        else
+            NV3D_LOG("create: no game window found - using popup mode");
+    }
 
     /* Undo mode changes the app/DXVK made before us, then make sure the refresh rate is
      * one 3D Vision can use (90/100/110/120/144 Hz). */
@@ -1064,7 +1068,8 @@ static void nv3d_start_create(StereoDevice *sd, uint32_t width, uint32_t height,
     const bool tracked = ini_flag(sd, "nv3d_tracked_game", false);
     NV3D_LOG("focus mode: %s (nv3d_tracked_game=%d)", tracked ? "tracked" : "legacy", tracked ? 1 : 0);
     rq->tracked = tracked;
-    rq->host_hwnd = nv3d_pick_host_window(sd);
+    rq->want_host = nv3d_want_host_window(sd);
+    rq->host_hwnd = NULL;
 
     VkPhysicalDeviceIDProperties id = {};
     id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
