@@ -82,7 +82,8 @@ static const char **stereo_filter_extensions(
     {
         /* hidden in stereo_EnumerateDeviceExtensionProperties; never forward */
         if (app_exts[i] &&
-            (!strcmp(app_exts[i], "VK_EXT_swapchain_maintenance1")))
+            (!strcmp(app_exts[i], "VK_NV_low_latency2") ||
+             !strcmp(app_exts[i], "VK_EXT_swapchain_maintenance1")))
             continue;
         merged[total++] = app_exts[i];
     }
