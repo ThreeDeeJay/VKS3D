@@ -174,8 +174,7 @@ stereo_GetPhysicalDeviceSparseImageFormatProperties(
  * VKD3D-Proton >= 2.12 crashed the driver right after swapchain creation. */
 static bool stereo_hidden_dev_ext(const char *n)
 {
-    return !strcmp(n, "VK_NV_low_latency2") ||
-           !strcmp(n, "VK_EXT_swapchain_maintenance1");
+    return !strcmp(n, "VK_EXT_swapchain_maintenance1");
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
