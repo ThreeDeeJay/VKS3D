@@ -181,6 +181,8 @@ stereo_CreateRenderPass(
     STEREO_LOG("CALLED stereo_CreateRenderPass");
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd) return VK_ERROR_DEVICE_LOST;
+    if (!sd->stereo.enabled)   /* stereo off: do not touch the app's render pass (PRESENT_SRC layouts etc.) */
+        return sd->real.CreateRenderPass(sd->real_device, pCreateInfo, pAllocator, pRenderPass);
 
     STEREO_LOG(
         "RP sd=%p enabled=%u real_device=%p",
@@ -449,6 +451,8 @@ stereo_CreateRenderPass2KHR(
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd) return VK_ERROR_DEVICE_LOST;
     if (!sd->real.CreateRenderPass2KHR) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    if (!sd->stereo.enabled)
+        return sd->real.CreateRenderPass2KHR(sd->real_device, pCreateInfo, pAllocator, pRenderPass);
 
     uint32_t ac = pCreateInfo->attachmentCount, sc = pCreateInfo->subpassCount;
 
