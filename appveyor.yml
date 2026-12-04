@@ -44,7 +44,7 @@ build_script:
         $sdkVersion = $settings.VulkanVersion
         $installer = Join-Path $env:TEMP "VulkanSDK-$sdkVersion-Installer.exe"
         $sdkUrl = "https://sdk.lunarg.com/sdk/download/$sdkVersion/windows/VulkanSDK-$sdkVersion-Installer.exe"
-        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--fail', '-L', $sdkUrl, '-o', $installer)
+        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--fail', '--silent', '--show-error', '-L', $sdkUrl, '-o', $installer)
         $installArgs = @('--accept-licenses', '--default-answer', '--confirm-command', 'install') + $settings.VulkanParameters
         Invoke-Checked $installer $installArgs
         $env:VULKAN_SDK = "C:\VulkanSDK\$sdkVersion"
@@ -55,7 +55,7 @@ build_script:
 
         $spirvCommit = (git rev-parse HEAD:third_party/SPIRV-Headers).Trim()
         New-Item -ItemType Directory -Force 'third_party\SPIRV-Headers\include\spirv\unified1' | Out-Null
-        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--create-dirs', '-L', "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/$spirvCommit/include/spirv/unified1/spirv.h", '-o', 'third_party\SPIRV-Headers\include\spirv\unified1\spirv.h')
+        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--fail', '--silent', '--show-error', '--create-dirs', '-L', "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/$spirvCommit/include/spirv/unified1/spirv.h", '-o', 'third_party\SPIRV-Headers\include\spirv\unified1\spirv.h')
 
         $buildDir = Join-Path $env:APPVEYOR_BUILD_FOLDER "build-$($settings.Architecture)"
         $cmakeArgs = @(
@@ -108,7 +108,7 @@ build_script:
         @{ Url = 'https://raw.githubusercontent.com/NVIDIA/nvapi/refs/heads/main/License.txt'; Name = 'nvapi_License.txt' }
       )
       foreach ($license in $licenseFiles) {
-        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--fail', '-L', $license.Url, '-o', (Join-Path $docsDir $license.Name))
+        Invoke-Checked 'curl.exe' @('--ssl-revoke-best-effort', '--fail', '--silent', '--show-error', '-L', $license.Url, '-o', (Join-Path $docsDir $license.Name))
       }
 
       # Publish the same combined package as downloadable AppVeyor artifacts.
