@@ -6,8 +6,8 @@ shallow_clone: false
 platform: x64
 configuration: Release
 
-init:
-  - ps: git submodule update --init --recursive
+before_build:
+  - cmd: git submodule update --init --recursive
 
 build_script:
   - ps: |
