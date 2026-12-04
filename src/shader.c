@@ -14327,6 +14327,10 @@ stereo_CreateRayTracingPipelinesKHR(
         STEREO_ERR("RT_PIPE_CREATE missing real dispatch");
         return VK_ERROR_INITIALIZATION_FAILED;
     }
+    if (!sd->stereo.enabled)
+        return sd->real.CreateRayTracingPipelinesKHR(
+            sd->real_device, deferredOperation, pipelineCache,
+            createInfoCount, pCreateInfos, pAllocator, pPipelines);
     VkRayTracingPipelineCreateInfoKHR *patched_ci =
     calloc(createInfoCount, sizeof(*patched_ci));
     VkPipelineShaderStageCreateInfo **patched_stages =

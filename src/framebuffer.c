@@ -1321,7 +1321,8 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
-    if (sd->stereo.multiview &&
+    if (sd->stereo.enabled &&
+        sd->stereo.multiview &&
         !sd->stereo.shader_objects_mono &&
         modified.viewMask == 0)
     {
