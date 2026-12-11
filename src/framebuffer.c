@@ -1254,6 +1254,59 @@ stereo_CmdBlitImage2(VkCommandBuffer commandBuffer, const VkBlitImageInfo2 *pInf
     sd->real.CmdBlitImage2(commandBuffer, pInfo);
 }
 
+/* -- Dynamic rendering multiview eligibility ------------------------------- */
+
+static bool
+dr_view_upgraded(
+    const StereoDevice *sd,
+    VkImageView view)
+{
+    for (uint32_t i = sd->upgraded_view_count; i > 0; i--)
+    {
+        if (sd->upgraded_views[i - 1] == view)
+            return true;
+    }
+    return false;
+}
+
+static bool
+dr_attachment_stereo_ok(
+    const StereoDevice *sd,
+    const VkRenderingAttachmentInfo *a,
+    uint32_t *attachment_count)
+{
+    if (!a || a->imageView == VK_NULL_HANDLE)
+        return true;
+    (*attachment_count)++;
+    if (!dr_view_upgraded(sd, a->imageView))
+        return false;
+    if (a->resolveMode != VK_RESOLVE_MODE_NONE &&
+        a->resolveImageView != VK_NULL_HANDLE &&
+        !dr_view_upgraded(sd, a->resolveImageView))
+        return false;
+    return true;
+}
+
+static bool
+dr_stereo_eligible(
+    const StereoDevice *sd,
+    const VkRenderingInfo *ri)
+{
+    uint32_t n = 0;
+    if (ri->layerCount > 1)
+        return false;
+    for (uint32_t i = 0; i < ri->colorAttachmentCount && ri->pColorAttachments; i++)
+    {
+        if (!dr_attachment_stereo_ok(sd, &ri->pColorAttachments[i], &n))
+            return false;
+    }
+    if (!dr_attachment_stereo_ok(sd, ri->pDepthAttachment, &n))
+        return false;
+    if (!dr_attachment_stereo_ok(sd, ri->pStencilAttachment, &n))
+        return false;
+    return n > 0;
+}
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBeginRendering(
     VkCommandBuffer commandBuffer,
@@ -1322,8 +1375,10 @@ stereo_CmdBeginRendering(
     //}
     VkRenderingInfo modified = *pRenderingInfo;
     if (sd->stereo.multiview &&
+        sd->stereo.enabled &&        
         !sd->stereo.shader_objects_mono &&
-        modified.viewMask == 0)
+        modified.viewMask == 0 &&
+        dr_stereo_eligible(sd, pRenderingInfo))
     {
         modified.viewMask = 0x3;
         //STEREO_LOG(
