@@ -28,6 +28,7 @@ If not "%~1"=="" (
 @echo off
 
 Echo Setting environment variables required by VKS3D...
+setx DXVK_SHADER_CACHE "0" 1>>NUL 2>&1
 setx DXVK_STATE_CACHE "0" 1>>NUL 2>&1
 setx VKD3D_VULKAN_DEVICE "0" 1>>NUL 2>&1
 setx VKD3D_SHADER_CACHE_PATH "0" 1>>NUL 2>&1
