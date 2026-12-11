@@ -597,6 +597,7 @@ typedef struct StereoPipelineInfo
     uint32_t proj_binding;
     uint32_t proj_member_mask;
     uint32_t proj_var;
+    struct StereoPipelineInfo *next;
 } StereoPipelineInfo;
 
 typedef struct StereoDevice {
@@ -688,8 +689,6 @@ typedef struct StereoDevice {
     uint32_t               comp_w, comp_h;
     /* -- Pipelines ------------------------------------------- */
     StereoPipelineInfo *pipeline_info;
-    uint32_t pipeline_info_count;
-    uint32_t pipeline_info_capacity;
     /* -- CommandBuffer -> currently bound graphics pipeline -------- */
 #define MAX_CB_TRACK 4096
     struct {

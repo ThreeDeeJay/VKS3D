@@ -433,10 +433,14 @@ stereo_DestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator)
         sd->stereo_ubo = VK_NULL_HANDLE;
         sd->stereo_ubo_mem = VK_NULL_HANDLE;
     }
-    free(sd->pipeline_info);
+    StereoPipelineInfo *info = sd->pipeline_info;
+    while (info)
+    {
+        StereoPipelineInfo *next = info->next;
+        free(info);
+        info = next;
+    }
     sd->pipeline_info = NULL;
-    sd->pipeline_info_count = 0;
-    sd->pipeline_info_capacity = 0;
     sd->real.DestroyDevice(sd->real_device, pAllocator);
     stereo_device_free(device);
     STEREO_LOG("Device destroyed: %p", (void*)device);
