@@ -1598,20 +1598,6 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
     }
     if (!sd->stereo.multiview)
         return sd->real.CreateImageView(sd->real_device, pCreateInfo, pAllocator, pView);
-    if (sd->stereo.mono_shadow &&
-        pCreateInfo->format == VK_FORMAT_R32G32_SFLOAT &&
-        (pCreateInfo->subresourceRange.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT))
-    {
-        STEREO_LOG("VSM_VIEW_MONO image=%p format=%u aspect=0x%x",
-            (void *)(uintptr_t)pCreateInfo->image,
-            pCreateInfo->format,
-            pCreateInfo->subresourceRange.aspectMask);
-        return sd->real.CreateImageView(
-            sd->real_device,
-            pCreateInfo,
-            pAllocator,
-            pView);
-    }
     bool needs_upgrade = false;
     bool swapchain_match = false;
     bool depth_match = false;

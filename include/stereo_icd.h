@@ -591,7 +591,7 @@ typedef struct StereoPipelineInfo
     VkBool32 blend_enable;
     /* Vulkan 1.3 dynamic rendering multiview */
     uint32_t view_mask;
-    /* Projection-UBO candidate discovered at pipeline creation */
+    /* Projection-UBO candidate discovered while scanning the patched stage */
     VkBool32 has_proj_ubo;
     uint32_t proj_set;
     uint32_t proj_binding;
