@@ -14444,7 +14444,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             (void*)infos[p].renderPass,
             (void*)pCI[p].renderPass,
             infos[p].stageCount);
-        if (res >= VK_SUCCESS && pP[p] != VK_NULL_HANDLE)
+        if (res == VK_SUCCESS)
         {
             StereoPipelineInfo *info =
                 add_pipeline_info(sd);
