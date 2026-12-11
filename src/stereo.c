@@ -88,8 +88,8 @@ static PFN_vkGetInstanceProcAddr g_real_pdPA        = NULL;
 /* Global paths set in DllMain — available before any device is created */
 char g_dll_dir[512];     /* directory containing VKS3D.dll    */
 char g_exe_dir[512];     /* directory containing host .exe    */
-char g_global_ini[512];  /* <dll_dir>/vks3d.ini               */
-char g_local_ini[512];   /* <exe_dir>/vks3d.ini               */
+char g_global_ini[512];  /* <dll_dir>/VKS3D.ini               */
+char g_local_ini[512];   /* <exe_dir>/VKS3D.ini               */
 
 /* Parse "presentation_mode" string → StereoPresentMode */
 static StereoPresentMode parse_present_mode(const char *s)
@@ -226,7 +226,7 @@ void stereo_config_init(StereoConfig *cfg)
 
     /* multiview: off by default — most apps have single-layer depth buffers
      * which cause VK_ERROR_DEVICE_LOST when multiview tries to write layer 1.
-     * Set multiview=1 in vks3d.ini [global] only for apps that support it. */
+     * Set multiview=1 in VKS3D.ini [global] only for apps that support it. */
     cfg->multiview = cfg_bool("multiview", false);
     {
         const char *shader_objects_mono =
@@ -1249,14 +1249,14 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
             GetModuleFileNameA(hinstDLL, dll_path, sizeof(dll_path));
             STEREO_LOG("DllMain: DLL path = %s", dll_path);
             dir_of_path(dll_path, g_dll_dir, sizeof(g_dll_dir));
-            snprintf(g_global_ini, sizeof(g_global_ini), "%s\\vks3d.ini", g_dll_dir);
+            snprintf(g_global_ini, sizeof(g_global_ini), "%s\\VKS3D.ini", g_dll_dir);
         }
         {
             char exe_path[512] = "<unknown>";
             GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
             STEREO_LOG("DllMain: host process = %s", exe_path);
             dir_of_path(exe_path, g_exe_dir, sizeof(g_exe_dir));
-            snprintf(g_local_ini, sizeof(g_local_ini), "%s\\vks3d.ini", g_exe_dir);
+            snprintf(g_local_ini, sizeof(g_local_ini), "%s\\VKS3D.ini", g_exe_dir);
 
             /* Detect a local vulkan-1.dll next to the exe — this would bypass VKS3D
              * for the rendering session while the SDL/GLFW probe uses the system loader */
