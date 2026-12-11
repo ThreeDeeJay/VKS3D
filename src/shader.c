@@ -4698,6 +4698,7 @@ uint32_t var)
      * render targets. Never append ViewIndex to their layer coordinates.
      */
     if (v->storage != SpvStorageClassUniformConstant ||
+        v->set != 0 ||
         v->binding > 4)
     {
         STEREO_LOG(
@@ -4716,14 +4717,19 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D)
+        if (img->dim != SpvDim2D ||
+            img->arrayed ||
+            img->runtime_array_type ||
+            img->descriptor_pointer_type)
         {
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u runtime_array=%u descriptor_pointer=%u reason=non2d_or_descriptor_array",
                 var,
                 img->id,
                 img->dim,
-                img->arrayed);
+                img->arrayed,
+                img->runtime_array_type,
+                img->descriptor_pointer_type);
             return false;
         }
         stereo = true;
