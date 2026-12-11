@@ -246,60 +246,34 @@ stereo_CreateDevice(
         (void*)sp, (void*)sp->real_pd);
     STEREO_LOG("stereo_CreateDevice: wrapper=%p real_pd=%p si=%p",
                (void*)physicalDevice, (void*)real_physdev, (void*)sp_si);
-    /* Feature chain.
-     *
-     * With stereo DISABLED the create info goes to the driver untouched: no extra feature
-     * structs, no injected extensions (a pure passthrough, like running without VKS3D).
-     *
-     * With stereo ENABLED only multiview is switched on, and only in a spec-conforming way:
-     *  - VkPhysicalDeviceFeatures2 in the chain means pEnabledFeatures must stay NULL (we used to
-     *    install our own pEnabledFeatures, which made drivers drop the app's feature requests and
-     *    killed DXVK games with DEVICE_LOST),
-     *  - if the chain already has VkPhysicalDeviceVulkan11Features (DXVK) or
-     *    VkPhysicalDeviceMultiviewFeatures the flag is set THERE instead of adding a second struct,
-     *  - geometry/tessellation multiview is only requested if the GPU supports it. */
-    VkDeviceCreateInfo dci = *pCreateInfo;
-    const bool stereo_on = sp_si->stereo.enabled;
     VkPhysicalDeviceMultiviewFeatures multiview_feat = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES,
+        .sType                     = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES,
+        .multiview                 = VK_TRUE,
+        .multiviewGeometryShader   = VK_TRUE,
+        .multiviewTessellationShader = VK_TRUE,
     };
-    if (stereo_on) {
-        VkPhysicalDeviceMultiviewFeatures mv_q = {
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES,
-        };
-        VkPhysicalDeviceFeatures2 f2q = {
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-            .pNext = &mv_q,
-        };
-        if (sp_si->real.GetPhysicalDeviceFeatures2)
-            sp_si->real.GetPhysicalDeviceFeatures2(real_physdev, &f2q);
-        bool mv_handled = false;
-        for (VkBaseOutStructure *n = (VkBaseOutStructure *)pCreateInfo->pNext; n; n = n->pNext) {
-            if (n->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) {
-                VkPhysicalDeviceVulkan11Features *f = (VkPhysicalDeviceVulkan11Features *)n;
-                f->multiview = VK_TRUE;
-                if (mv_q.multiviewGeometryShader)     f->multiviewGeometryShader = VK_TRUE;
-                if (mv_q.multiviewTessellationShader) f->multiviewTessellationShader = VK_TRUE;
-                mv_handled = true;
+    VkPhysicalDeviceFeatures base_feats = {0};
+    if (pCreateInfo->pEnabledFeatures)
+        base_feats = *pCreateInfo->pEnabledFeatures;
+    base_feats.tessellationShader = VK_TRUE;
+    bool has_mv_feat = false;
+    {
+        VkBaseOutStructure *node = (VkBaseOutStructure*)pCreateInfo->pNext;
+        while (node) {
+            if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES) {
+                ((VkPhysicalDeviceMultiviewFeatures*)node)->multiview = VK_TRUE;
+                has_mv_feat = true;
                 break;
             }
-            if (n->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES) {
-                VkPhysicalDeviceMultiviewFeatures *f = (VkPhysicalDeviceMultiviewFeatures *)n;
-                f->multiview = VK_TRUE;
-                if (mv_q.multiviewGeometryShader)     f->multiviewGeometryShader = VK_TRUE;
-                if (mv_q.multiviewTessellationShader) f->multiviewTessellationShader = VK_TRUE;
-                mv_handled = true;
-                break;
-            }
-        }
-        if (!mv_handled) {
-            multiview_feat.multiview = VK_TRUE;
-            multiview_feat.multiviewGeometryShader     = mv_q.multiviewGeometryShader;
-            multiview_feat.multiviewTessellationShader = mv_q.multiviewTessellationShader;
-            multiview_feat.pNext = (void *)pCreateInfo->pNext;
-            dci.pNext = &multiview_feat;
+            node = node->pNext;
         }
     }
+    if (!has_mv_feat)
+        multiview_feat.pNext = (void*)pCreateInfo->pNext;
+    VkDeviceCreateInfo dci = *pCreateInfo;
+    if (!has_mv_feat)
+        dci.pNext = &multiview_feat;
+    dci.pEnabledFeatures = &base_feats;
 
     /* Dynamic separation/convergence: patched shaders read the live values from the
      * stereo UBO through its buffer device address, so no pipeline layout / descriptor
@@ -353,9 +327,7 @@ stereo_CreateDevice(
         sp_si->real_get_instance_proc_addr(
             sp_si->real_instance, "vkEnumerateDeviceExtensionProperties");
     uint32_t total_exts = 0;
-    const char **new_exts = NULL;
-    if (stereo_on) {
-    new_exts = enumDevExts
+    const char **new_exts = enumDevExts
         ? stereo_filter_extensions(real_physdev, enumDevExts, dev_api,
                                    dci.ppEnabledExtensionNames,
                                    dci.enabledExtensionCount,
@@ -370,9 +342,6 @@ stereo_CreateDevice(
             !strcmp(new_exts[i], "VK_EXT_shader_object"))
             STEREO_LOG(
                 "CREATEDEVICE shader_object extension_enabled=1");
-    }
-    } else {
-        STEREO_LOG("CREATEDEVICE stereo disabled: features and extensions passed through unchanged");
     }
     VkDevice real_dev = VK_NULL_HANDLE;
     VkResult res = sp_si->real.CreateDevice(
