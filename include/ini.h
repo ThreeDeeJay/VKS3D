@@ -219,7 +219,3 @@ static bool ini_write_int(const char *path, const char *section, const char *key
     return ini_write_str(path, section, key, buf);
 }
 
-static bool ini_write_bool(const char *path, const char *section, const char *key, bool val)
-{
-    return ini_write_str(path, section, key, val ? "true" : "false");
-}
