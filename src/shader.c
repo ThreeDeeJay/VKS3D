@@ -1169,14 +1169,13 @@ find_pipeline_info(
     StereoDevice *sd,
     VkPipeline pipeline)
 {
-    if (!sd || pipeline == VK_NULL_HANDLE)
-        return NULL;
-    stereo_mutex_lock(&sd->lock);
-    StereoPipelineInfo *info = sd->pipeline_info;
-    while (info && info->pipeline != pipeline)
-        info = info->next;
-    stereo_mutex_unlock(&sd->lock);
-    return info;
+    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
+    {
+        if (sd->pipeline_info[i].pipeline == pipeline)
+            return &sd->pipeline_info[i];
+    }
+
+    return NULL;
 }
 
 VkPipeline
@@ -1298,8 +1297,25 @@ static StereoPipelineInfo *
 add_pipeline_info(
     StereoDevice *sd)
 {
+    if (sd->pipeline_info_count >= sd->pipeline_info_capacity)
+    {
+        uint32_t new_cap =
+            sd->pipeline_info_capacity ?
+            sd->pipeline_info_capacity * 2 :
+            128;
+        StereoPipelineInfo *new_array =
+            realloc(
+            sd->pipeline_info,
+            sizeof(*new_array) * new_cap);
+        if (!new_array)
+            return NULL;
+        sd->pipeline_info = new_array;
+        sd->pipeline_info_capacity = new_cap;
+    }
+    CHECK_ARRAY_COUNT(sd->pipeline_info_count, sd->pipeline_info_capacity, "pipeline_info_count");
     StereoPipelineInfo *info =
-        (StereoPipelineInfo *)calloc(1, sizeof(*info));
+        &sd->pipeline_info[sd->pipeline_info_count++];
+    memset(info, 0, sizeof(*info));
     return info;
 }
 
