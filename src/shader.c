@@ -12633,7 +12633,7 @@ stereo_classify_vsm_fs(const uint32_t *w, size_t words)
             fragcoord[w[i + 1]] = 1;
         else if (op == SpvOpTypeFloat && wc >= 3 && w[i + 1] < bound)
             float_type[w[i + 1]] = 1;
-        else if (op == SpvOpTypeVector && wc >= 4 && w[i + 1] < bound && w[i + 3] == 2 && w[i + 2] < bound && float_type[w[i + 2]])
+        else if (op == SpvOpTypeVector && wc >= 4 && w[i + 1] < bound && w[i + 3] >= 2 && w[i + 3] <= 4 && w[i + 2] < bound && float_type[w[i + 2]])
             vec2_type[w[i + 1]] = 1;
         else if (op == SpvOpTypePointer && wc >= 4 && w[i + 1] < bound)
         {
