@@ -1362,6 +1362,7 @@ typedef struct StereoDebugCtx {
     uint32_t proj_var;
     bool has_matrix_ops;
     bool direct_position_write;
+    bool mono_shadow;
 } StereoDebugCtx;
 
 static uint32_t
@@ -12843,18 +12844,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 VkPipelineRenderingCreateInfo *rw =
                  (VkPipelineRenderingCreateInfo*)base;
                 
-                /* Dynamic rendering path: if stereo is enabled and the app left
-                 * viewMask at 0, promote it to 0x3 so the pipeline is actually
-                 * created for multiview. */
-                if (sd->stereo.multiview && rw->viewMask == 0) {
-                 STEREO_LOG(
-                  "PIPE_RENDERING_UPGRADE p=%u viewMask 0x0->0x3 colors=%u depth=%u stencil=%u",
-                  p,
-                  ri->colorAttachmentCount,
-                  ri->depthAttachmentFormat,
-                  ri->stencilAttachmentFormat);
-                 rw->viewMask = 0x3;
-                }
                 has_dynamic_rendering = true;
                 view_mask = rw->viewMask;
                 dynamic_color_count = ri->colorAttachmentCount;
@@ -12895,16 +12884,38 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
              dynamic_depth == VK_FORMAT_D16_UNORM_S8_UINT ||
              dynamic_depth == VK_FORMAT_D24_UNORM_S8_UINT ||
              dynamic_depth == VK_FORMAT_D32_SFLOAT_S8_UINT);
-        if (sd->stereo.mono_shadow && dynamic_shadow_signature)
+        bool mono_shadow_pipeline =
+            sd->stereo.mono_shadow &&
+            (dynamic_shadow_signature || vsm_fs_role != 0);
+        if (mono_shadow_pipeline)
         {
-            STEREO_LOG("PIPE_SHADOW_DYNAMIC_SKIP p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u",p,view_mask,dynamic_color_count,dynamic_color0,dynamic_depth,dynamic_stencil);
+            dbg_out[p].mono_shadow = true;
+            if (vsm_fs_role)
+                STEREO_LOG("PIPE_SHADOW_VARIANCE_SKIP p=%u role=0x%x viewMask=0x%x dynamic=%u gpl=0x%x stages=%u",
+                    p,vsm_fs_role,view_mask,has_dynamic_rendering,gpl_flags,ci->stageCount);
+            else
+                STEREO_LOG("PIPE_SHADOW_DYNAMIC_SKIP p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u",
+                    p,view_mask,dynamic_color_count,dynamic_color0,dynamic_depth,dynamic_stencil);
             goto PIPE_DECISION_CONTINUE;
         }
-        if (sd->stereo.mono_shadow && (vsm_fs_role && (view_mask & 0x3) != 0))
+        if (sd->stereo.multiview && has_dynamic_rendering && view_mask == 0)
         {
-            STEREO_LOG("PIPE_SHADOW_VARIANCE_SKIP p=%u role=0x%x viewMask=0x%x dynamic=%u gpl=0x%x stages=%u",
-                p,vsm_fs_role,view_mask,has_dynamic_rendering,gpl_flags,ci->stageCount);
-            continue;
+            VkBaseInStructure *upgrade =
+                (VkBaseInStructure *)ci->pNext;
+            while (upgrade)
+            {
+                if (upgrade->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)
+                {
+                    VkPipelineRenderingCreateInfo *rw =
+                        (VkPipelineRenderingCreateInfo *)upgrade;
+                    rw->viewMask = 0x3;
+                    STEREO_LOG("PIPE_RENDERING_UPGRADE p=%u viewMask 0x0->0x3 colors=%u depth=%u stencil=%u",
+                        p,dynamic_color_count,dynamic_depth,dynamic_stencil);
+                    break;
+                }
+                upgrade = (VkBaseInStructure *)upgrade->pNext;
+            }
+            view_mask = 0x3;
         }
         STEREO_LOG(
             "PIPE_ATTACHMENT_CLASSIFY p=%u dynamic=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u shadow_signature=%u vsm_fs_role=0x%x gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
@@ -14537,6 +14548,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             rpi ? rpi->view_mask : 0,
             rpi ? (void*)rpi->mv_handle : NULL);
         if (rpi &&
+            !dbg_out[p].mono_shadow &&            
             rpi->has_multiview &&
             rpi->mv_handle != VK_NULL_HANDLE)
         {
@@ -14726,6 +14738,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 info->depth_compare_op = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthCompareOp : VK_COMPARE_OP_ALWAYS;
                 info->blend_enable = pCI[p].pColorBlendState && pCI[p].pColorBlendState->attachmentCount && pCI[p].pColorBlendState->pAttachments[0].blendEnable;
                 info->view_mask = 0; /* default */
+                info->mono_shadow = dbg_out[p].mono_shadow;
                 info->has_proj_ubo          = dbg_out[p].has_proj_ubo;
                 info->proj_set              = dbg_out[p].proj_set;
                 info->proj_binding          = dbg_out[p].proj_binding;

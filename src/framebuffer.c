@@ -1321,8 +1321,17 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
+    VkPipeline bound_pipeline =
+        lookup_bound_pipeline(sd, commandBuffer);
+    StereoPipelineInfo *pipeline_info =
+        find_pipeline_info(sd, bound_pipeline);
+    bool mono_shadow_pipeline =
+        sd->stereo.mono_shadow &&
+        pipeline_info &&
+        pipeline_info->mono_shadow;
     if (sd->stereo.multiview &&
         !sd->stereo.shader_objects_mono &&
+        !mono_shadow_pipeline &&
         modified.viewMask == 0)
     {
         modified.viewMask = 0x3;
@@ -1331,6 +1340,9 @@ stereo_CmdBeginRendering(
         //    modified.layerCount,
         //    modified.colorAttachmentCount);
     }
+    if (mono_shadow_pipeline)
+        STEREO_LOG("BEGIN_RENDERING_MONO_SHADOW cb=%p pipeline=%p viewMask=0x%x",
+            (void *)commandBuffer,(void *)bound_pipeline,modified.viewMask);
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
     //    modified.viewMask,
