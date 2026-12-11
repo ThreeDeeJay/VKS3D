@@ -1254,67 +1254,6 @@ stereo_CmdBlitImage2(VkCommandBuffer commandBuffer, const VkBlitImageInfo2 *pInf
     sd->real.CmdBlitImage2(commandBuffer, pInfo);
 }
 
-/* -- Dynamic rendering: can this pass run as a multiview stereo pass? ------------
- * A pass is only promoted to viewMask 0x3 when every attachment is a view VKS3D upgraded
- * to two array layers (view 1 renders into layer 1) and the app is not doing layered
- * rendering (layerCount must be 1 when viewMask != 0).  Everything else (cubemap faces,
- * mip-chain targets, shadow-map arrays, 1x1 targets, 3D slices ...) stays a mono pass and
- * binds the original, unpatched pipelines (see stereo_CmdBindPipeline).  Forcing viewMask
- * on a single-layer attachment writes past the image and loses the device. */
-static bool
-dr_view_upgraded(
-    const StereoDevice *sd,
-    VkImageView view)
-{
-    for (uint32_t i = sd->upgraded_view_count; i > 0; i--)
-    {
-        if (sd->upgraded_views[i - 1] == view)
-            return true;
-    }
-    return false;
-}
-
-static bool
-dr_attachment_stereo_ok(
-    const StereoDevice *sd,
-    const VkRenderingAttachmentInfo *a,
-    uint32_t *attachment_count)
-{
-    if (!a || a->imageView == VK_NULL_HANDLE)
-        return true;
-    (*attachment_count)++;
-    if (!dr_view_upgraded(sd, a->imageView))
-        return false;
-    if (a->resolveMode != VK_RESOLVE_MODE_NONE &&
-        a->resolveImageView != VK_NULL_HANDLE &&
-        !dr_view_upgraded(sd, a->resolveImageView))
-        return false;
-    return true;
-}
-
-/* NULL when eligible, otherwise the reason (for the log) */
-static const char *
-dr_stereo_eligible(
-    const StereoDevice *sd,
-    const VkRenderingInfo *ri)
-{
-    uint32_t n = 0;
-    if (ri->layerCount > 1)
-        return "layered";
-    for (uint32_t i = 0; i < ri->colorAttachmentCount && ri->pColorAttachments; i++)
-    {
-        if (!dr_attachment_stereo_ok(sd, &ri->pColorAttachments[i], &n))
-            return "color_not_upgraded";
-    }
-    if (!dr_attachment_stereo_ok(sd, ri->pDepthAttachment, &n))
-        return "depth_not_upgraded";
-    if (!dr_attachment_stereo_ok(sd, ri->pStencilAttachment, &n))
-        return "stencil_not_upgraded";
-    if (n == 0)
-        return "no_attachments";
-    return NULL;
-}
-
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBeginRendering(
     VkCommandBuffer commandBuffer,
@@ -1382,29 +1321,16 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
-    uint32_t promoted_mask = 0;
-    if (sd->stereo.enabled &&
-        sd->stereo.multiview &&
+    if (sd->stereo.multiview &&
         !sd->stereo.shader_objects_mono &&
         modified.viewMask == 0)
     {
-        const char *why = dr_stereo_eligible(sd, pRenderingInfo);
-        if (!why)
-        {
-            modified.viewMask = 0x3;
-            promoted_mask = 0x3;
-        }
-        STEREO_LOG(
-            "DR_PASS cb=%p viewMask=0x%x reason=%s layers=%u colors=%u depth=%p",
-            (void*)commandBuffer,
-            modified.viewMask,
-            why ? why : "stereo",
-            pRenderingInfo->layerCount,
-            pRenderingInfo->colorAttachmentCount,
-            pRenderingInfo->pDepthAttachment ?
-                (void *)(uintptr_t)pRenderingInfo->pDepthAttachment->imageView : NULL);
+        modified.viewMask = 0x3;
+        //STEREO_LOG(
+        //    "BEGIN_RENDERING_UPGRADE viewMask 0x0->0x3 layerCount=%u colors=%u",
+        //    modified.layerCount,
+        //    modified.colorAttachmentCount);
     }
-    remember_rendering_view_mask(sd, commandBuffer, promoted_mask);
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
     //    modified.viewMask,
@@ -1445,7 +1371,6 @@ stereo_CmdEndRendering(
     //    sd ? (void*)sd->real.CmdEndRendering : NULL);
     if (!sd || !sd->real.CmdEndRendering)
         return;
-    remember_rendering_view_mask(sd, commandBuffer, 0);
     //STEREO_LOG("END_RENDERING");
     //STEREO_LOG(
     //    "END_RENDERING FORWARD real=%p",
@@ -1464,6 +1389,10 @@ stereo_CmdBindPipeline(
     extern uint32_t g_device_count;
 
     StereoDevice *sd = NULL;
+
+    VkRenderPass active_rp = VK_NULL_HANDLE;
+    VkFramebuffer active_fb = VK_NULL_HANDLE;
+
     for (uint32_t i = 0; i < g_device_count; i++)
     {
         if (g_devices[i].real_device)
@@ -1475,25 +1404,55 @@ stereo_CmdBindPipeline(
     if (!sd)
     return;
 
-    VkPipeline bind = pipeline;
-    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
-        pipeline != VK_NULL_HANDLE)
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
     {
-        /* Inside a pass VKS3D promoted to multiview, bind the multiview twin of the
-         * app's pipeline (patched shaders, viewMask 0x3).  Every other pass keeps the
-         * app's own pipeline. */
-        if (lookup_rendering_view_mask(sd, commandBuffer) != 0)
+        if (sd->cb_track[i].cb == commandBuffer)
         {
-            VkPipeline twin = stereo_pipeline_variant(sd, pipeline);
-            if (twin != VK_NULL_HANDLE)
-                bind = twin;
+            active_rp = sd->cb_track[i].render_pass;
+            active_fb = sd->cb_track[i].framebuffer;
+            break;
         }
-        remember_bound_pipeline(sd, commandBuffer, pipeline);
     }
+    StereoPipelineInfo *info =
+        find_pipeline_info(sd, pipeline);
+    remember_bound_pipeline(
+        sd,
+        commandBuffer,
+        pipeline);
+    //STEREO_LOG(
+    //    "PIPE_BIND pipe=%p current_rp=%p pipeline_mv_rp=%p pipeline_orig_rp=%p",
+    //    (void *)pipeline,
+    //    (void *)active_rp,
+    //    info ? (void *)info->mv_renderpass : NULL,
+    //    info ? (void *)info->original_renderpass : NULL);
+    //if (info)
+    //{
+    //    STEREO_LOG(
+    //        "PIPE_BIND pipe=%p fb=%p rp=%p mv_rp=%p "
+    //        "orig_rp=%p patched_vs=%u patched_fs=%u "
+    //        "quad=%u bindings=%u",
+    //        (void*)pipeline,
+    //        (void*)active_fb,
+    //        (void*)active_rp,
+    //        (void*)info->mv_renderpass,
+    //        (void*)info->original_renderpass,
+    //        info->patched_vs,
+    //        info->patched_fs,
+    //        info->is_quad,
+    //        info->vertex_binding_count);
+    //}
+    //else
+    //{
+    //    STEREO_LOG(
+    //        "PIPE_BIND pipe=%p UNKNOWN fb=%p rp=%p",
+    //        (void*)pipeline,
+    //        (void*)active_fb,
+    //        (void*)active_rp);
+    //}
     sd->real.CmdBindPipeline(
         commandBuffer,
         pipelineBindPoint,
-        bind);
+        pipeline);
 }
 
 VKAPI_ATTR void VKAPI_CALL

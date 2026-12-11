@@ -1164,109 +1164,18 @@ uint64_t hash_spv(const uint32_t *data, size_t words)
     return h;
 }
 
-/* -- Pipeline table -----------------------------------------------------------
- * Entries live in fixed-size blocks that are never reallocated, so a pointer returned
- * by find_pipeline_info stays valid while other threads (e.g. DXVK's pipeline compile
- * workers) create pipelines.  An open-addressing hash index maps VkPipeline -> slot.
- * Both are guarded by sd->lock. */
-#define PIPE_HASH_TOMB 0xFFFFFFFFu
-
-static inline StereoPipelineInfo *
-pipe_slot(
-    StereoDevice *sd,
-    uint32_t idx)
-{
-    return &sd->pipeline_blocks[idx >> PIPE_BLOCK_SHIFT][idx & (PIPE_BLOCK_SIZE - 1u)];
-}
-
-static inline uint32_t
-pipe_hash_of(
-    VkPipeline p)
-{
-    uint64_t x = (uint64_t)(uintptr_t)p;
-    x ^= x >> 33;
-    x *= 0xff51afd7ed558ccdULL;
-    x ^= x >> 33;
-    return (uint32_t)x;
-}
-
-/* caller holds sd->lock */
-static bool
-pipe_hash_rebuild(
-    StereoDevice *sd)
-{
-    uint32_t live = 0;
-    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
-        if (pipe_slot(sd, i)->pipeline)
-            live++;
-    uint32_t cap = 1024;
-    while (cap < live * 4u + 64u)
-        cap <<= 1;
-    uint32_t *tab = (uint32_t *)calloc(cap, sizeof(uint32_t));
-    if (!tab)
-        return false;
-    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
-    {
-        StereoPipelineInfo *e = pipe_slot(sd, i);
-        if (!e->pipeline)
-            continue;
-        uint32_t h = pipe_hash_of(e->pipeline) & (cap - 1u);
-        while (tab[h])
-            h = (h + 1u) & (cap - 1u);
-        tab[h] = i + 1u;
-    }
-    free(sd->pipeline_hash);
-    sd->pipeline_hash = tab;
-    sd->pipeline_hash_cap = cap;
-    sd->pipeline_hash_used = live;
-    return true;
-}
-
 StereoPipelineInfo *
 find_pipeline_info(
     StereoDevice *sd,
     VkPipeline pipeline)
 {
-    StereoPipelineInfo *found = NULL;
-    if (!sd || pipeline == VK_NULL_HANDLE)
-        return NULL;
-    stereo_mutex_lock(&sd->lock);
-    if (sd->pipeline_hash_cap)
+    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
     {
-        uint32_t mask = sd->pipeline_hash_cap - 1u;
-        uint32_t h = pipe_hash_of(pipeline) & mask;
-        for (;;)
-        {
-            uint32_t e = sd->pipeline_hash[h];
-            if (!e)
-                break;
-            if (e != PIPE_HASH_TOMB)
-            {
-                StereoPipelineInfo *info = pipe_slot(sd, e - 1u);
-                if (info->pipeline == pipeline)
-                {
-                    found = info;
-                    break;
-                }
-            }
-            h = (h + 1u) & mask;
-        }
+        if (sd->pipeline_info[i].pipeline == pipeline)
+            return &sd->pipeline_info[i];
     }
-    else
-    {
-        /* index could not be built (out of memory): fall back to a linear scan */
-        for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
-        {
-            StereoPipelineInfo *info = pipe_slot(sd, i);
-            if (info->pipeline == pipeline)
-            {
-                found = info;
-                break;
-            }
-        }
-    }
-    stereo_mutex_unlock(&sd->lock);
-    return found;
+
+    return NULL;
 }
 
 VkPipeline
@@ -1388,217 +1297,26 @@ static StereoPipelineInfo *
 add_pipeline_info(
     StereoDevice *sd)
 {
-    StereoPipelineInfo *info = NULL;
-    stereo_mutex_lock(&sd->lock);
-    if (sd->pipeline_free_head)
+    if (sd->pipeline_info_count >= sd->pipeline_info_capacity)
     {
-        uint32_t idx = sd->pipeline_free_head - 1u;
-        info = pipe_slot(sd, idx);
-        sd->pipeline_free_head = info->next_free;
-        memset(info, 0, sizeof(*info));
-        info->slot = idx;
+        uint32_t new_cap =
+            sd->pipeline_info_capacity ?
+            sd->pipeline_info_capacity * 2 :
+            128;
+        StereoPipelineInfo *new_array =
+            realloc(
+            sd->pipeline_info,
+            sizeof(*new_array) * new_cap);
+        if (!new_array)
+            return NULL;
+        sd->pipeline_info = new_array;
+        sd->pipeline_info_capacity = new_cap;
     }
-    else if (sd->pipeline_info_count < PIPE_MAX_BLOCKS * PIPE_BLOCK_SIZE)
-    {
-        uint32_t idx = sd->pipeline_info_count;
-        uint32_t b = idx >> PIPE_BLOCK_SHIFT;
-        if (!sd->pipeline_blocks[b])
-            sd->pipeline_blocks[b] =
-                (StereoPipelineInfo *)calloc(PIPE_BLOCK_SIZE, sizeof(StereoPipelineInfo));
-        if (sd->pipeline_blocks[b])
-        {
-            sd->pipeline_info_count++;
-            info = pipe_slot(sd, idx);
-            memset(info, 0, sizeof(*info));
-            info->slot = idx;
-        }
-    }
-    stereo_mutex_unlock(&sd->lock);
+    CHECK_ARRAY_COUNT(sd->pipeline_info_count, sd->pipeline_info_capacity, "pipeline_info_count");
+    StereoPipelineInfo *info =
+        &sd->pipeline_info[sd->pipeline_info_count++];
+    memset(info, 0, sizeof(*info));
     return info;
-}
-
-/* Make a filled-in entry (info->pipeline set) findable. */
-static void
-publish_pipeline_info(
-    StereoDevice *sd,
-    StereoPipelineInfo *info)
-{
-    if (!sd || !info || !info->pipeline)
-        return;
-    stereo_mutex_lock(&sd->lock);
-    bool rebuilt = false;
-    if ((sd->pipeline_hash_used + 1u) * 2u > sd->pipeline_hash_cap)
-        rebuilt = pipe_hash_rebuild(sd);      /* includes this entry */
-    if (!rebuilt && sd->pipeline_hash_cap)
-    {
-        uint32_t mask = sd->pipeline_hash_cap - 1u;
-        uint32_t h = pipe_hash_of(info->pipeline) & mask;
-        while (sd->pipeline_hash[h] && sd->pipeline_hash[h] != PIPE_HASH_TOMB)
-            h = (h + 1u) & mask;
-        if (!sd->pipeline_hash[h])
-            sd->pipeline_hash_used++;
-        sd->pipeline_hash[h] = info->slot + 1u;
-    }
-    stereo_mutex_unlock(&sd->lock);
-}
-
-/* Drop the entry of a destroyed pipeline; returns its stereo twin (to be destroyed). */
-static VkPipeline
-pipeline_info_remove(
-    StereoDevice *sd,
-    VkPipeline pipeline)
-{
-    VkPipeline twin = VK_NULL_HANDLE;
-    if (!sd || pipeline == VK_NULL_HANDLE)
-        return twin;
-    stereo_mutex_lock(&sd->lock);
-    if (sd->pipeline_hash_cap)
-    {
-        uint32_t mask = sd->pipeline_hash_cap - 1u;
-        uint32_t h = pipe_hash_of(pipeline) & mask;
-        for (;;)
-        {
-            uint32_t e = sd->pipeline_hash[h];
-            if (!e)
-                break;
-            if (e != PIPE_HASH_TOMB)
-            {
-                StereoPipelineInfo *info = pipe_slot(sd, e - 1u);
-                if (info->pipeline == pipeline)
-                {
-                    uint32_t slot = e - 1u;
-                    twin = info->stereo_variant;
-                    sd->pipeline_hash[h] = PIPE_HASH_TOMB;
-                    memset(info, 0, sizeof(*info));
-                    info->slot = slot;
-                    info->next_free = sd->pipeline_free_head;
-                    sd->pipeline_free_head = slot + 1u;
-                    break;
-                }
-            }
-            h = (h + 1u) & mask;
-        }
-    }
-    stereo_mutex_unlock(&sd->lock);
-    return twin;
-}
-
-/* Multiview (stereo) twin of an app pipeline, or VK_NULL_HANDLE. */
-VkPipeline
-stereo_pipeline_variant(
-    StereoDevice *sd,
-    VkPipeline pipeline)
-{
-    StereoPipelineInfo *info = find_pipeline_info(sd, pipeline);
-    return info ? info->stereo_variant : VK_NULL_HANDLE;
-}
-
-/* Remember the viewMask VKS3D promoted the current dynamic-rendering pass to. */
-void
-remember_rendering_view_mask(
-    StereoDevice *sd,
-    VkCommandBuffer cb,
-    uint32_t view_mask)
-{
-    if (!sd || !cb)
-        return;
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->cb_track_count; i++)
-    {
-        if (sd->cb_track[i].cb == cb)
-        {
-            sd->cb_track[i].view_mask = view_mask;
-            stereo_mutex_unlock(&sd->lock);
-            return;
-        }
-    }
-    if (view_mask && sd->cb_track_count < MAX_CB_TRACK)
-    {
-        uint32_t idx = sd->cb_track_count++;
-        memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
-        sd->cb_track[idx].cb = cb;
-        sd->cb_track[idx].view_mask = view_mask;
-    }
-    stereo_mutex_unlock(&sd->lock);
-}
-
-uint32_t
-lookup_rendering_view_mask(
-    StereoDevice *sd,
-    VkCommandBuffer cb)
-{
-    uint32_t mask = 0;
-    if (!sd || !cb)
-        return 0;
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->cb_track_count; i++)
-    {
-        if (sd->cb_track[i].cb == cb)
-        {
-            mask = sd->cb_track[i].view_mask;
-            break;
-        }
-    }
-    stereo_mutex_unlock(&sd->lock);
-    return mask;
-}
-
-void
-stereo_pipeline_table_destroy(
-    StereoDevice *sd)
-{
-    if (!sd)
-        return;
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
-    {
-        StereoPipelineInfo *e = pipe_slot(sd, i);
-        if (e->stereo_variant && sd->real.DestroyPipeline && sd->real_device)
-            sd->real.DestroyPipeline(sd->real_device, e->stereo_variant, NULL);
-        e->stereo_variant = VK_NULL_HANDLE;
-    }
-    for (uint32_t b = 0; b < PIPE_MAX_BLOCKS; b++)
-    {
-        free(sd->pipeline_blocks[b]);
-        sd->pipeline_blocks[b] = NULL;
-    }
-    free(sd->pipeline_hash);
-    sd->pipeline_hash = NULL;
-    sd->pipeline_hash_cap = 0;
-    sd->pipeline_hash_used = 0;
-    sd->pipeline_info_count = 0;
-    sd->pipeline_free_head = 0;
-    stereo_mutex_unlock(&sd->lock);
-}
-
-static const VkPipelineLibraryCreateInfoKHR *
-stereo_find_library_info(
-    const void *pNext)
-{
-    const VkBaseInStructure *x = (const VkBaseInStructure *)pNext;
-    while (x)
-    {
-        if (x->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR)
-            return (const VkPipelineLibraryCreateInfoKHR *)x;
-        x = x->pNext;
-    }
-    return NULL;
-}
-
-/* vkDestroyPipeline: destroy the stereo twin together with the app's pipeline. */
-VKAPI_ATTR void VKAPI_CALL
-stereo_DestroyPipeline(
-    VkDevice device,
-    VkPipeline pipeline,
-    const VkAllocationCallbacks *pAllocator)
-{
-    StereoDevice *sd = stereo_device_from_handle(device);
-    if (!sd)
-        return;
-    VkPipeline twin = pipeline_info_remove(sd, pipeline);
-    if (twin != VK_NULL_HANDLE)
-        sd->real.DestroyPipeline(sd->real_device, twin, pAllocator);
-    sd->real.DestroyPipeline(sd->real_device, pipeline, pAllocator);
 }
 
 /* ── Stereo offset injection body ────────────────────────────────────────── */
@@ -2736,21 +2454,6 @@ static bool emit_mesh_position_adjust(
     }
     *new_pos = np;
     return true;
-}
-
-/* VKS3D_NO_FS_LIB_PATCH=1: do not patch fragment shaders that are created as graphics
- * pipeline libraries (DXVK with VK_EXT_graphics_pipeline_library).  Debug switch: such a
- * library has no vertex shader to classify the draw by, so it cannot tell which textures
- * are stereo render targets. */
-static bool stereo_no_fs_lib_patch(void)
-{
-    static int cached = -1;
-    if (cached < 0)
-    {
-        const char *e = stereo_getenv("VKS3D_NO_FS_LIB_PATCH");
-        cached = (e && atoi(e) != 0) ? 1 : 0;
-    }
-    return cached == 1;
 }
 
 static bool stereo_skip_shader_patch(uint64_t spv_hash)
@@ -11714,7 +11417,7 @@ bool spirv_patch_stereo_fs(
     return true;
 }
 
-bool
+static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
     size_t in_c,
@@ -12832,12 +12535,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         dbg_out[i].proj_member_mask     = UINT32_MAX;
         dbg_out[i].proj_var             = UINT32_MAX;
     }
-    /* vm_up[p]/mut_rw[p]: pipelines whose VkPipelineRenderingCreateInfo::viewMask was promoted
-     * 0 -> 0x3 (restored before the app-visible twin is created, see "stereo twins" below). */
-    uint8_t                        *vm_up  = (uint8_t *)calloc(N, 1);
-    VkPipelineRenderingCreateInfo **mut_rw = (VkPipelineRenderingCreateInfo **)calloc(N, sizeof(*mut_rw));
-    if (!tmp_mod||!tst||!infos||!dbg_out||!vm_up||!mut_rw) {
-        free(tmp_mod); free(tst); free(infos); free(dbg_out); free(vm_up); free(mut_rw);
+    if (!tmp_mod||!tst||!infos) {
+        free(tmp_mod); free(tst); free(infos);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     memcpy(infos, pCI, N * sizeof(*infos));
@@ -12912,16 +12611,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 /* Dynamic rendering path: if stereo is enabled and the app left
                  * viewMask at 0, promote it to 0x3 so the pipeline is actually
                  * created for multiview. */
-                /* rendering info shared with an earlier pipeline of this batch that we already promoted */
-                for (uint32_t q = 0; q < p; q++)
-                {
-                 if (mut_rw[q] == rw)
-                 {
-                  vm_up[p]  = 1;
-                  mut_rw[p] = rw;
-                  break;
-                 }
-                }
                 if (sd->stereo.multiview && rw->viewMask == 0) {
                  STEREO_LOG(
                   "PIPE_RENDERING_UPGRADE p=%u viewMask 0x0->0x3 colors=%u depth=%u stencil=%u",
@@ -12930,8 +12619,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                   ri->depthAttachmentFormat,
                   ri->stencilAttachmentFormat);
                  rw->viewMask = 0x3;
-                 vm_up[p]  = 1;
-                 mut_rw[p] = rw;
                 }
                 has_dynamic_rendering = true;
                 view_mask = rw->viewMask;
@@ -13645,7 +13332,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount);
         STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((((is_quad && vs_fullscreen && !vs_screen_space)) || (is_quad && vs_quad_fs) || (!has_vs && !stereo_no_fs_lib_patch() && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        if (((vs_fullscreen) || (is_quad && vs_quad_fs) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
@@ -14595,8 +14282,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         STEREO_LOG(
             "SHADER_PATH_FINAL p=%u path=NONE has_vs=%u has_fs=%u quad=%u fs_result=%u vs_result=%u",
             p,has_vs,has_fs,is_quad,has_fs ? 1 : 0,has_vs ? 1 : 0);
-        PIPE_DECISION_CONTINUE: ;
     }
+    PIPE_DECISION_CONTINUE:
     /* ── PATCH 5: RenderPass-based multiview binding ─────────────── */
     for (uint32_t p = 0; p < N; p++) {
         StereoRenderPassInfo *rpi = NULL;
@@ -14744,7 +14431,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 sd->real.DestroyShaderModule(sd->real_device,tmp_mod[p],NULL);
             free(tst[p]);
         }
-        free(tmp_mod); free(tst); free(infos); free(dbg_out); free(vm_up); free(mut_rw);
+        free(tmp_mod); free(tst); free(infos);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     for (uint32_t p=0;p<N;p++)
@@ -14761,128 +14448,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         }
     }
-    /* -- Stereo twins (dynamic rendering) ----------------------------------------
-     * The handle the app owns is always created from the app's own, unmodified create
-     * info (viewMask as requested, original shaders): that is the mono pipeline.  When the
-     * pipeline was promoted to multiview (viewMask 0 -> 0x3), or links libraries that have
-     * twins, a second pipeline is created from the patched info and stored in
-     * StereoPipelineInfo::stereo_variant.  stereo_CmdBindPipeline binds the twin only inside
-     * passes stereo_CmdBeginRendering promoted to multiview, so pass viewMask, attachment
-     * layers and pipeline viewMask can never disagree. */
-    uint8_t    *want_sv = (uint8_t *)calloc(N, 1);
-    VkPipeline *sv_out  = (VkPipeline *)calloc(N, sizeof(VkPipeline));
-    uint32_t    n_sv    = 0;
-    VkResult    res;
-    if (want_sv && sv_out)
-    {
-        for (uint32_t p = 0; p < N; p++)
-        {
-            if (pCI[p].renderPass != VK_NULL_HANDLE)
-                continue;
-            if (vm_up[p])
-                want_sv[p] = 1;
-            else
-            {
-                const VkPipelineLibraryCreateInfoKHR *lci = stereo_find_library_info(pCI[p].pNext);
-                for (uint32_t l = 0; lci && lci->pLibraries && l < lci->libraryCount; l++)
-                {
-                    if (stereo_pipeline_variant(sd, lci->pLibraries[l]) != VK_NULL_HANDLE)
-                    {
-                        want_sv[p] = 1;
-                        break;
-                    }
-                }
-            }
-            if (want_sv[p])
-                n_sv++;
-        }
-    }
-    if (n_sv)
-    {
-        VkGraphicsPipelineCreateInfo *sv_ci   = (VkGraphicsPipelineCreateInfo *)malloc(n_sv * sizeof(*sv_ci));
-        uint32_t                     *sv_idx  = (uint32_t *)malloc(n_sv * sizeof(uint32_t));
-        VkPipeline                   *sv_tmp  = (VkPipeline *)calloc(n_sv, sizeof(VkPipeline));
-        VkPipeline                  **lib_old = (VkPipeline **)calloc(N, sizeof(VkPipeline *));
-        VkGraphicsPipelineCreateInfo *prim    = (VkGraphicsPipelineCreateInfo *)malloc(N * sizeof(*prim));
-        if (sv_ci && sv_idx && sv_tmp && lib_old && prim)
-        {
-            uint32_t k = 0;
-            for (uint32_t p = 0; p < N; p++)
-            {
-                if (!want_sv[p])
-                    continue;
-                sv_idx[k] = p;
-                sv_ci[k]  = infos[p];
-                k++;
-                /* linked pipeline: link the twins of the libraries (swap handles in the
-                 * app's own array for the duration of the call) */
-                VkPipelineLibraryCreateInfoKHR *lci =
-                    (VkPipelineLibraryCreateInfoKHR *)stereo_find_library_info(infos[p].pNext);
-                if (lci && lci->pLibraries && lci->libraryCount)
-                {
-                    lib_old[p] = (VkPipeline *)malloc(lci->libraryCount * sizeof(VkPipeline));
-                    if (lib_old[p])
-                    {
-                        VkPipeline *arr = (VkPipeline *)lci->pLibraries;
-                        for (uint32_t l = 0; l < lci->libraryCount; l++)
-                        {
-                            lib_old[p][l] = arr[l];
-                            VkPipeline twin = stereo_pipeline_variant(sd, arr[l]);
-                            if (twin != VK_NULL_HANDLE)
-                                arr[l] = twin;
-                        }
-                    }
-                }
-            }
-            VkResult sres = sd->real.CreateGraphicsPipelines(
-                sd->real_device, pc, n_sv, sv_ci, pAlloc, sv_tmp);
-            /* restore the app's library arrays and rendering infos */
-            for (uint32_t p = 0; p < N; p++)
-            {
-                if (lib_old[p])
-                {
-                    VkPipelineLibraryCreateInfoKHR *lci =
-                        (VkPipelineLibraryCreateInfoKHR *)stereo_find_library_info(infos[p].pNext);
-                    if (lci && lci->pLibraries)
-                    {
-                        VkPipeline *arr = (VkPipeline *)lci->pLibraries;
-                        for (uint32_t l = 0; l < lci->libraryCount; l++)
-                            arr[l] = lib_old[p][l];
-                    }
-                    free(lib_old[p]);
-                    lib_old[p] = NULL;
-                }
-                if (want_sv[p] && vm_up[p] && mut_rw[p])
-                    mut_rw[p]->viewMask = 0;
-            }
-            for (uint32_t i = 0; i < n_sv; i++)
-                sv_out[sv_idx[i]] = sv_tmp[i];
-            STEREO_LOG(
-                "PIPE_TWINS requested=%u of %u result=%d",
-                n_sv,
-                N,
-                (int)sres);
-            for (uint32_t p = 0; p < N; p++)
-                prim[p] = want_sv[p] ? pCI[p] : infos[p];
-            res = sd->real.CreateGraphicsPipelines(sd->real_device, pc, N, prim, pAlloc, pP);
-        }
-        else
-        {
-            /* out of memory: fall back to a single (stereo) pipeline per create info */
-            n_sv = 0;
-            memset(want_sv, 0, N);
-            res = sd->real.CreateGraphicsPipelines(sd->real_device, pc, N, infos, pAlloc, pP);
-        }
-        free(sv_ci);
-        free(sv_idx);
-        free(sv_tmp);
-        free(lib_old);
-        free(prim);
-    }
-    else
-    {
-        res = sd->real.CreateGraphicsPipelines(sd->real_device, pc, N, infos, pAlloc, pP);
-    }
+    VkResult res=sd->real.CreateGraphicsPipelines(sd->real_device,pc,N,infos,pAlloc,pP);
     STEREO_LOG(
         "[PIPE AFTER DRIVER] res=%d",
         res);
@@ -14894,7 +14460,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             (void*)infos[p].renderPass,
             (void*)pCI[p].renderPass,
             infos[p].stageCount);
-        if (res >= 0 && pP[p] != VK_NULL_HANDLE)
+        if (res == VK_SUCCESS)
         {
             StereoPipelineInfo *info =
                 add_pipeline_info(sd);
@@ -14925,11 +14491,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 info->proj_binding          = dbg_out[p].proj_binding;
                 info->proj_member_mask      = dbg_out[p].proj_member_mask;
                 info->proj_var              = dbg_out[p].proj_var;
-                info->stereo_variant        = sv_out ? sv_out[p] : VK_NULL_HANDLE;
-                STEREO_LOG(
-                    "PIPE_TWIN app=%p stereo=%p",
-                    (void *)info->pipeline,
-                    (void *)info->stereo_variant);
                 STEREO_LOG(
                     "PROJ_PIPE_INFO pipe=%p has=%u set=%u binding=%u member=%u var=%u",
                     (void *)info->pipeline,
@@ -14984,7 +14545,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         }
                     }
                 }
-                publish_pipeline_info(sd, info);
             }
             STEREO_LOG(
                 "PIPE_INFO pipe=%p rp=%p orig_rp=%p stages=%u",
@@ -14992,14 +14552,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 (void*)infos[p].renderPass,
                 (void*)pCI[p].renderPass,
                 infos[p].stageCount);
-        }
-    }
-    if (sv_out)
-    {
-        for (uint32_t p = 0; p < N; p++)
-        {
-            if (sv_out[p] != VK_NULL_HANDLE && pP[p] == VK_NULL_HANDLE)
-                sd->real.DestroyPipeline(sd->real_device, sv_out[p], NULL);
         }
     }
     STEREO_LOG(
@@ -15016,8 +14568,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         free(tst[p]);
     }
     free(original_vs_hash);
-    free(want_sv); free(sv_out);
-    free(vm_up); free(mut_rw); free(dbg_out);
     free(tmp_mod); free(tst); free(infos);
     return res;
 }

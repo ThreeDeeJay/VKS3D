@@ -220,8 +220,6 @@ static PFN_vkVoidFunction get_instance_proc_addr_internal(
         return (PFN_vkVoidFunction)stereo_DestroyRenderPass;
     if (!strcmp(name, "vkCreateRenderPass"))
         return (PFN_vkVoidFunction)stereo_CreateRenderPass;
-    if (!strcmp(name, "vkDestroyPipeline"))
-        return (PFN_vkVoidFunction)stereo_DestroyPipeline;
 #ifdef VK_KHR_create_renderpass2
     if (!strcmp(name, "vkCreateRenderPass2KHR"))
         return (PFN_vkVoidFunction)stereo_CreateRenderPass2KHR;
@@ -390,8 +388,6 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdBindDescriptorSets);
     GDPA_WRAP("vkCreateRenderPass",
               stereo_CreateRenderPass);
-    GDPA_WRAP("vkDestroyPipeline",
-              stereo_DestroyPipeline);
 #ifdef VK_KHR_create_renderpass2
     GDPA_WRAP("vkCreateRenderPass2KHR",
               stereo_CreateRenderPass2KHR);
