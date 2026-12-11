@@ -1401,11 +1401,6 @@ void hotkeys_poll(StereoDevice *sd)
         const char *ini = sd->local_ini[0] ? sd->local_ini : sd->global_ini;
         ini_write_float(ini, "VKS3D", "separation",  cfg->separation);
         ini_write_float(ini, "VKS3D", "convergence", cfg->convergence);
-        ini_write_float(ini, "VKS3D", "mono_ui", cfg->mono_ui);
-        ini_write_float(ini, "VKS3D", "mono_shadow", cfg->mono_shadow);
-        ini_write_float(ini, "VKS3D", "mono_fullscreen_quad", cfg->mono_fullscreen_quad);
-        ini_write_float(ini, "VKS3D", "sky_flatten", cfg->sky_flatten);
-        ini_write_float(ini, "VKS3D", "sky_extend", cfg->sky_extend);
         STEREO_LOG("[Hotkey] Saved sep=%.4f conv=%.4f → %s",
                    cfg->separation, cfg->convergence, ini);
         Beep(880, 80);
