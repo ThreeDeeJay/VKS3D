@@ -595,14 +595,6 @@ typedef struct StereoPipelineInfo
     uint32_t proj_binding;
     uint32_t proj_member_mask;
     uint32_t proj_var;
-    /* Dynamic-rendering (renderPass == NULL) pipelines: the handle the app owns is the
-     * unmodified pipeline (viewMask as requested, original shaders).  stereo_variant is
-     * the multiview (viewMask 0x3) twin with patched shaders.  stereo_CmdBindPipeline
-     * binds the twin only inside passes that stereo_CmdBeginRendering promoted to
-     * multiview, so pass viewMask, attachments and pipeline always agree. */
-    VkPipeline stereo_variant;
-    uint32_t   next_free;      /* free-list link (slot index + 1) while the slot is unused */
-    uint32_t   slot;           /* own index in the pipeline table */
 } StereoPipelineInfo;
 
 typedef struct StereoDevice {
@@ -693,18 +685,9 @@ typedef struct StereoDevice {
     void                  *comp_composed;
     uint32_t               comp_w, comp_h;
     /* -- Pipelines ------------------------------------------- */
-    /* Pipeline table: fixed-size blocks (entries never move, so pointers returned by
-     * find_pipeline_info stay valid across threads) plus an open-addressing hash index.
-     * Guarded by sd->lock. */
-#define PIPE_BLOCK_SHIFT   10
-#define PIPE_BLOCK_SIZE    (1u << PIPE_BLOCK_SHIFT)
-#define PIPE_MAX_BLOCKS    1024
-    StereoPipelineInfo *pipeline_blocks[PIPE_MAX_BLOCKS];
-    uint32_t pipeline_info_count;     /* slots handed out (live + free) */
-    uint32_t pipeline_free_head;      /* slot index + 1, 0 = none */
-    uint32_t *pipeline_hash;          /* slot index + 1; 0 = empty, 0xFFFFFFFF = tombstone */
-    uint32_t pipeline_hash_cap;       /* power of two */
-    uint32_t pipeline_hash_used;      /* non-empty entries (live + tombstones) */
+    StereoPipelineInfo *pipeline_info;
+    uint32_t pipeline_info_count;
+    uint32_t pipeline_info_capacity;
     /* -- CommandBuffer -> currently bound graphics pipeline -------- */
 #define MAX_CB_TRACK 4096
     struct {
@@ -713,7 +696,6 @@ typedef struct StereoDevice {
         uint32_t subpass;
         VkRenderPass render_pass;
         VkFramebuffer framebuffer;
-        uint32_t view_mask;   /* viewMask VKS3D promoted the current dynamic-rendering pass to (0 = not promoted) */
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
@@ -923,13 +905,6 @@ VkPipeline
 lookup_bound_pipeline(
     StereoDevice *,
     VkCommandBuffer);
-
-/* Dynamic rendering: stereo pass tracking + pipeline twins (shader.c) */
-void     remember_rendering_view_mask(StereoDevice *, VkCommandBuffer, uint32_t view_mask);
-uint32_t lookup_rendering_view_mask(StereoDevice *, VkCommandBuffer);
-VkPipeline stereo_pipeline_variant(StereoDevice *, VkPipeline);
-void     stereo_pipeline_table_destroy(StereoDevice *);
-VKAPI_ATTR void VKAPI_CALL stereo_DestroyPipeline(VkDevice, VkPipeline, const VkAllocationCallbacks*);
 
 typedef struct StereoDebugCtx StereoDebugCtx;
 bool spirv_patch_stereo_vertex(
