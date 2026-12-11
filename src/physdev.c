@@ -185,7 +185,7 @@ stereo_EnumerateDeviceExtensionProperties(
 {
     STEREO_LOG("CALLED stereo_EnumerateDeviceExtensionProperties");
     LOOKUP_PD_R(pd, VK_ERROR_INITIALIZATION_FAILED);
-    if (pLayerName || !_si->stereo.enabled)   /* stereo off: nothing is hidden, real swapchains are used */
+    if (pLayerName)
         return _si->real.EnumerateDeviceExtensionProperties(_real, pLayerName, pCount, pProps);
     uint32_t n = 0;
     VkResult r = _si->real.EnumerateDeviceExtensionProperties(_real, NULL, &n, NULL);
