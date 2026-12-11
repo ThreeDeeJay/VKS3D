@@ -12877,7 +12877,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         bool dynamic_shadow_signature =
             has_dynamic_rendering &&
-            (dynamic_color_count == 0 || dynamic_color0 == VK_FORMAT_R32_SFLOAT) &&
+            dynamic_color_count > 0 &&
+            dynamic_color0 == VK_FORMAT_R32_SFLOAT &&
             (dynamic_depth == VK_FORMAT_D16_UNORM ||
              dynamic_depth == VK_FORMAT_X8_D24_UNORM_PACK32 ||
              dynamic_depth == VK_FORMAT_D32_SFLOAT ||
@@ -14738,7 +14739,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 info->depth_compare_op = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthCompareOp : VK_COMPARE_OP_ALWAYS;
                 info->blend_enable = pCI[p].pColorBlendState && pCI[p].pColorBlendState->attachmentCount && pCI[p].pColorBlendState->pAttachments[0].blendEnable;
                 info->view_mask = 0; /* default */
-                info->mono_shadow = dbg_out[p].mono_shadow;
                 info->has_proj_ubo          = dbg_out[p].has_proj_ubo;
                 info->proj_set              = dbg_out[p].proj_set;
                 info->proj_binding          = dbg_out[p].proj_binding;

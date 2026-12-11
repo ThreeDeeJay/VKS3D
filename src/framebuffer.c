@@ -1254,6 +1254,70 @@ stereo_CmdBlitImage2(VkCommandBuffer commandBuffer, const VkBlitImageInfo2 *pInf
     sd->real.CmdBlitImage2(commandBuffer, pInfo);
 }
 
+static bool
+stereo_is_upgraded_view(
+    StereoDevice *sd,
+    VkImageView view)
+{
+    if (view == VK_NULL_HANDLE)
+        return true;
+    for (uint32_t i = 0; i < sd->upgraded_view_count; i++)
+    {
+        if (sd->upgraded_views[i] == view)
+            return true;
+    }
+    return false;
+}
+static bool
+stereo_rendering_attachments_upgraded(
+    StereoDevice *sd,
+    const VkRenderingInfo *ri)
+{
+    bool any = false;
+    for (uint32_t i = 0; i < ri->colorAttachmentCount; i++)
+    {
+        const VkRenderingAttachmentInfo *a = &ri->pColorAttachments[i];
+        if (a->imageView != VK_NULL_HANDLE)
+        {
+            any = true;
+            if (!stereo_is_upgraded_view(sd, a->imageView))
+                return false;
+        }
+        if (a->resolveImageView != VK_NULL_HANDLE)
+        {
+            any = true;
+            if (!stereo_is_upgraded_view(sd, a->resolveImageView))
+                return false;
+        }
+    }
+    if (ri->pDepthAttachment &&
+        ri->pDepthAttachment->imageView != VK_NULL_HANDLE)
+    {
+        any = true;
+        if (!stereo_is_upgraded_view(sd, ri->pDepthAttachment->imageView))
+            return false;
+        if (ri->pDepthAttachment->resolveImageView != VK_NULL_HANDLE)
+        {
+            any = true;
+            if (!stereo_is_upgraded_view(sd, ri->pDepthAttachment->resolveImageView))
+                return false;
+        }
+    }
+    if (ri->pStencilAttachment &&
+        ri->pStencilAttachment->imageView != VK_NULL_HANDLE)
+    {
+        any = true;
+        if (!stereo_is_upgraded_view(sd, ri->pStencilAttachment->imageView))
+            return false;
+        if (ri->pStencilAttachment->resolveImageView != VK_NULL_HANDLE)
+        {
+            any = true;
+            if (!stereo_is_upgraded_view(sd, ri->pStencilAttachment->resolveImageView))
+                return false;
+        }
+    }
+    return any;
+}
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBeginRendering(
     VkCommandBuffer commandBuffer,
@@ -1321,17 +1385,18 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
-    VkPipeline bound_pipeline =
-        lookup_bound_pipeline(sd, commandBuffer);
-    StereoPipelineInfo *pipeline_info =
-        find_pipeline_info(sd, bound_pipeline);
-    bool mono_shadow_pipeline =
-        sd->stereo.mono_shadow &&
-        pipeline_info &&
-        pipeline_info->mono_shadow;
+    bool attachments_upgraded =
+        stereo_rendering_attachments_upgraded(sd, pRenderingInfo);
+    STEREO_LOG("BEGIN_RENDERING_VIEW_CLASSIFY cb=%p original=0x%x upgraded=%u colors=%u depth=%u stencil=%u",
+        (void *)commandBuffer,
+        modified.viewMask,
+        attachments_upgraded,
+        modified.colorAttachmentCount,
+        modified.pDepthAttachment != NULL,
+        modified.pStencilAttachment != NULL);
     if (sd->stereo.multiview &&
         !sd->stereo.shader_objects_mono &&
-        !mono_shadow_pipeline &&
+        attachments_upgraded &&
         modified.viewMask == 0)
     {
         modified.viewMask = 0x3;
@@ -1340,9 +1405,6 @@ stereo_CmdBeginRendering(
         //    modified.layerCount,
         //    modified.colorAttachmentCount);
     }
-    if (mono_shadow_pipeline)
-        STEREO_LOG("BEGIN_RENDERING_MONO_SHADOW cb=%p pipeline=%p viewMask=0x%x",
-            (void *)commandBuffer,(void *)bound_pipeline,modified.viewMask);
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
     //    modified.viewMask,
