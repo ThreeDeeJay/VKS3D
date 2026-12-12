@@ -10267,19 +10267,6 @@ bool spirv_patch_stereo_fs(
                     break;
                 }
             }
-            if (image_idx >= 0 && s.images[image_idx].arrayed)
-            {
-                STEREO_LOG(
-                    "FS_SAMPLE_SKIP_ARRAYED_LAYER hash=%016llx image=%u descriptor=%u",
-                    (unsigned long long)h,
-                    in[i+3],
-                    descriptor_var);
-                sb_push_n(&ob, &in[i], wc);
-                if (in[i + 1] < id_bound)
-                    emitted_type[in[i + 1]] = true;
-                i += wc;
-                continue;
-            }
             int replacement_2d = 0;
             if (image_idx >= 0 &&
                 s.images[image_idx].dim == SpvDim2D &&
