@@ -4715,10 +4715,10 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D)
+        if (img->dim != SpvDim2D || img->arrayed)
         {
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d_or_arrayed",
                 var,
                 img->id,
                 img->dim,
