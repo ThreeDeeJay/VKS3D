@@ -217,28 +217,62 @@ static void nv3d_pick_eye_size(
 /* owns the display mode.                                                    */
 /* ------------------------------------------------------------------------- */
 
-static volatile LONG g_nv3d_modes_locked = 0;
+static volatile LONG g_nv3d_modes_locked = 0;    /* 1 = NV3D active, app display/window changes are filtered */
 static volatile LONG g_nv3d_swallow_logged = 0;
+static volatile LONG g_host_mode  = 0;           /* 1 = D3D9 FSE device lives on the game window */
+static volatile LONG g_popup_mode = 0;           /* 1 = separate NV3D popup window */
+static HWND volatile g_host_hwnd  = NULL;
 static bool          g_nv3d_hook_installed = false;
+
+#ifndef HWND_TOP
+#define HWND_TOP ((HWND)0)
+#endif
 
 typedef LONG (WINAPI *PFN_CDSExW)(LPCWSTR, DEVMODEW *, HWND, DWORD, LPVOID);
 typedef LONG (WINAPI *PFN_CDSExA)(LPCSTR,  DEVMODEA *, HWND, DWORD, LPVOID);
 typedef LONG (WINAPI *PFN_CDSW)(DEVMODEW *, DWORD);
 typedef LONG (WINAPI *PFN_CDSA)(DEVMODEA *, DWORD);
+typedef BOOL (WINAPI *PFN_SetWindowPos)(HWND, HWND, int, int, int, int, UINT);
+typedef BOOL (WINAPI *PFN_MoveWindow)(HWND, int, int, int, int, BOOL);
+typedef BOOL (WINAPI *PFN_ShowWindow)(HWND, int);
+typedef LONG (WINAPI *PFN_SetWindowLongA)(HWND, int, LONG);
+typedef LONG (WINAPI *PFN_SetWindowLongW)(HWND, int, LONG);
+typedef LONG_PTR (WINAPI *PFN_SetWindowLongPtrA)(HWND, int, LONG_PTR);
+typedef LONG_PTR (WINAPI *PFN_SetWindowLongPtrW)(HWND, int, LONG_PTR);
 
 static PFN_CDSExW g_real_CDSExW = NULL;
 static PFN_CDSExA g_real_CDSExA = NULL;
 static PFN_CDSW   g_real_CDSW   = NULL;
 static PFN_CDSA   g_real_CDSA   = NULL;
+static PFN_SetWindowPos       g_real_SetWindowPos       = NULL;
+static PFN_MoveWindow         g_real_MoveWindow         = NULL;
+static PFN_ShowWindow         g_real_ShowWindow         = NULL;
+static PFN_SetWindowLongA     g_real_SetWindowLongA     = NULL;
+static PFN_SetWindowLongW     g_real_SetWindowLongW     = NULL;
+static PFN_SetWindowLongPtrA  g_real_SetWindowLongPtrA  = NULL;
+static PFN_SetWindowLongPtrW  g_real_SetWindowLongPtrW  = NULL;
 
 static bool nv3d_swallow(const char *api, DWORD flags)
 {
     if (!g_nv3d_modes_locked)
         return false;
-    if (InterlockedIncrement(&g_nv3d_swallow_logged) <= 16)
-        NV3D_LOG("display-mode change swallowed (%s flags=0x%lx) - NV3D owns the display mode",
+    if (InterlockedIncrement(&g_nv3d_swallow_logged) <= 24)
+        NV3D_LOG("app call swallowed (%s flags=0x%lx) - NV3D owns the display/window state",
                  api, (unsigned long)flags);
     return true;
+}
+
+static bool nv3d_is_host(HWND h)
+{
+    return g_nv3d_modes_locked && g_host_mode && h && h == g_host_hwnd;
+}
+
+static bool nv3d_is_nv3d_window(HWND h)
+{
+    wchar_t cls[96];
+    cls[0] = L'\0';
+    GetClassNameW(h, cls, 96);
+    return wcsstr(cls, L"NV3D") || wcsstr(cls, L"PresentWindow");
 }
 
 static LONG WINAPI hk_CDSExW(LPCWSTR dev, DEVMODEW *dm, HWND hwnd, DWORD fl, LPVOID p)
@@ -262,7 +296,78 @@ static LONG WINAPI hk_CDSA(DEVMODEA *dm, DWORD fl)
     return g_real_CDSA ? g_real_CDSA(dm, fl) : DISP_CHANGE_FAILED;
 }
 
-/* POD-only (SEH) - rewrites user32!ChangeDisplaySettings* imports of one module. */
+/* Host-window mode: the D3D9 FSE device owns the game window; the app must not fight it.
+ * Popup mode: the app must never put its window ABOVE the NV3D popup (HWND_TOPMOST), that
+ * uncovers a gap in which 3D Vision disengages (black/mono frame on windowed->fullscreen). */
+static BOOL WINAPI hk_SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT fl)
+{
+    if (nv3d_is_host(h))
+    {
+        nv3d_swallow("SetWindowPos(host)", fl);
+        return TRUE;
+    }
+    if (g_nv3d_modes_locked && g_popup_mode && after == HWND_TOPMOST && h && !nv3d_is_nv3d_window(h))
+    {
+        if (InterlockedIncrement(&g_nv3d_swallow_logged) <= 24)
+            NV3D_LOG("SetWindowPos(%p, HWND_TOPMOST) -> HWND_TOP (keep the NV3D popup on top)", (void *)h);
+        after = HWND_TOP;
+    }
+    return g_real_SetWindowPos ? g_real_SetWindowPos(h, after, x, y, cx, cy, fl) : FALSE;
+}
+static BOOL WINAPI hk_MoveWindow(HWND h, int x, int y, int w, int hh, BOOL repaint)
+{
+    if (nv3d_is_host(h)) { nv3d_swallow("MoveWindow(host)", 0); return TRUE; }
+    return g_real_MoveWindow ? g_real_MoveWindow(h, x, y, w, hh, repaint) : FALSE;
+}
+static BOOL WINAPI hk_ShowWindow(HWND h, int cmd)
+{
+    if (nv3d_is_host(h)) { nv3d_swallow("ShowWindow(host)", (DWORD)cmd); return IsWindowVisible(h); }
+    return g_real_ShowWindow ? g_real_ShowWindow(h, cmd) : FALSE;
+}
+#define NV3D_GWL_STYLE   (-16)
+#define NV3D_GWL_EXSTYLE (-20)
+static LONG WINAPI hk_SetWindowLongA(HWND h, int idx, LONG v)
+{
+    if (nv3d_is_host(h) && (idx == NV3D_GWL_STYLE || idx == NV3D_GWL_EXSTYLE))
+    { nv3d_swallow("SetWindowLongA(host)", (DWORD)idx); return GetWindowLongA(h, idx); }
+    return g_real_SetWindowLongA ? g_real_SetWindowLongA(h, idx, v) : 0;
+}
+static LONG WINAPI hk_SetWindowLongW(HWND h, int idx, LONG v)
+{
+    if (nv3d_is_host(h) && (idx == NV3D_GWL_STYLE || idx == NV3D_GWL_EXSTYLE))
+    { nv3d_swallow("SetWindowLongW(host)", (DWORD)idx); return GetWindowLongW(h, idx); }
+    return g_real_SetWindowLongW ? g_real_SetWindowLongW(h, idx, v) : 0;
+}
+static LONG_PTR WINAPI hk_SetWindowLongPtrA(HWND h, int idx, LONG_PTR v)
+{
+    if (nv3d_is_host(h) && (idx == NV3D_GWL_STYLE || idx == NV3D_GWL_EXSTYLE))
+    { nv3d_swallow("SetWindowLongPtrA(host)", (DWORD)idx); return GetWindowLongPtrA(h, idx); }
+    return g_real_SetWindowLongPtrA ? g_real_SetWindowLongPtrA(h, idx, v) : 0;
+}
+static LONG_PTR WINAPI hk_SetWindowLongPtrW(HWND h, int idx, LONG_PTR v)
+{
+    if (nv3d_is_host(h) && (idx == NV3D_GWL_STYLE || idx == NV3D_GWL_EXSTYLE))
+    { nv3d_swallow("SetWindowLongPtrW(host)", (DWORD)idx); return GetWindowLongPtrW(h, idx); }
+    return g_real_SetWindowLongPtrW ? g_real_SetWindowLongPtrW(h, idx, v) : 0;
+}
+
+struct Nv3dHookEntry { const char *name; void *stub; void **real; };
+static const Nv3dHookEntry k_hooks[] = {
+    { "ChangeDisplaySettingsExW", (void *)hk_CDSExW,            (void **)&g_real_CDSExW },
+    { "ChangeDisplaySettingsExA", (void *)hk_CDSExA,            (void **)&g_real_CDSExA },
+    { "ChangeDisplaySettingsW",   (void *)hk_CDSW,              (void **)&g_real_CDSW },
+    { "ChangeDisplaySettingsA",   (void *)hk_CDSA,              (void **)&g_real_CDSA },
+    { "SetWindowPos",             (void *)hk_SetWindowPos,      (void **)&g_real_SetWindowPos },
+    { "MoveWindow",               (void *)hk_MoveWindow,        (void **)&g_real_MoveWindow },
+    { "ShowWindow",               (void *)hk_ShowWindow,        (void **)&g_real_ShowWindow },
+    { "SetWindowLongA",           (void *)hk_SetWindowLongA,    (void **)&g_real_SetWindowLongA },
+    { "SetWindowLongW",           (void *)hk_SetWindowLongW,    (void **)&g_real_SetWindowLongW },
+    { "SetWindowLongPtrA",        (void *)hk_SetWindowLongPtrA, (void **)&g_real_SetWindowLongPtrA },
+    { "SetWindowLongPtrW",        (void *)hk_SetWindowLongPtrW, (void **)&g_real_SetWindowLongPtrW },
+};
+static const int k_hook_count = (int)(sizeof(k_hooks) / sizeof(k_hooks[0]));
+
+/* POD-only (SEH): rewrites the user32 imports listed in k_hooks for one module. */
 static unsigned patch_user32_imports(HMODULE mod)
 {
     BYTE    *base  = (BYTE *)mod;
@@ -298,10 +403,12 @@ static unsigned patch_user32_imports(HMODULE mod)
                 const char *fn =
                     ((IMAGE_IMPORT_BY_NAME *)(base + oft->u1.AddressOfData))->Name;
                 void *stub = NULL;
-                if      (!strcmp(fn, "ChangeDisplaySettingsExW")) stub = (void *)hk_CDSExW;
-                else if (!strcmp(fn, "ChangeDisplaySettingsExA")) stub = (void *)hk_CDSExA;
-                else if (!strcmp(fn, "ChangeDisplaySettingsW"))   stub = (void *)hk_CDSW;
-                else if (!strcmp(fn, "ChangeDisplaySettingsA"))   stub = (void *)hk_CDSA;
+                for (int i = 0; i < k_hook_count; i++)
+                    if (*k_hooks[i].real && !strcmp(fn, k_hooks[i].name))
+                    {
+                        stub = k_hooks[i].stub;
+                        break;
+                    }
                 if (!stub)
                     continue;
 
@@ -339,10 +446,8 @@ static void nv3d_install_display_mode_hook(void)
         user32 = LoadLibraryA("user32.dll");
     if (!user32)
         return;
-    g_real_CDSExW = (PFN_CDSExW)(void *)GetProcAddress(user32, "ChangeDisplaySettingsExW");
-    g_real_CDSExA = (PFN_CDSExA)(void *)GetProcAddress(user32, "ChangeDisplaySettingsExA");
-    g_real_CDSW   = (PFN_CDSW)  (void *)GetProcAddress(user32, "ChangeDisplaySettingsW");
-    g_real_CDSA   = (PFN_CDSA)  (void *)GetProcAddress(user32, "ChangeDisplaySettingsA");
+    for (int i = 0; i < k_hook_count; i++)
+        *k_hooks[i].real = (void *)GetProcAddress(user32, k_hooks[i].name);
 
     HMODULE self = NULL;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -385,12 +490,12 @@ static void nv3d_install_display_mode_hook(void)
             {
                 patched_total += n;
                 patched_modules++;
-                NV3D_LOG("display-mode hook: %u import(s) patched in %s", n, me.szExePath);
+                NV3D_LOG("user32 hook: %u import(s) patched in %s", n, me.szExePath);
             }
         } while (Module32Next(snap, &me));
     }
     CloseHandle(snap);
-    NV3D_LOG("display-mode hook installed: %u import(s) in %u module(s)",
+    NV3D_LOG("user32 hooks installed: %u import(s) in %u module(s)",
              patched_total, patched_modules);
 }
 
@@ -503,7 +608,7 @@ static DWORD WINAPI nv3d_keeper_proc(LPVOID)
     NV3D_LOG("focus keeper started");
     while (!g_keeper_stop)
     {
-        Sleep(100);
+        Sleep(30);
 
         Nv3dFindCtx c;
         c.pid = self_pid; c.popup = NULL; c.host = NULL; c.best = 0;
@@ -532,7 +637,7 @@ static DWORD WINAPI nv3d_keeper_proc(LPVOID)
         }
 
         /* app window raised above the popup -> put the popup back on top */
-        if (now - last_raise > 300 && nv3d_popup_below_host(c.popup, c.host))
+        if (now - last_raise > 30 && nv3d_popup_below_host(c.popup, c.host))
         {
             last_raise = now;
             SetWindowPos(c.popup, HWND_TOPMOST, 0, 0, 0, 0,
@@ -543,6 +648,113 @@ static DWORD WINAPI nv3d_keeper_proc(LPVOID)
     }
     NV3D_LOG("focus keeper stopped");
     return 0;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Host-window mode keeper                                                   */
+/*                                                                           */
+/* In host mode NV3D-Lib builds the D3D9 FSE device on the GAME's window and */
+/* then makes that window click-through (WS_EX_TRANSPARENT|WS_EX_LAYERED),   */
+/* which is right for a separate popup but wrong for the game itself:        */
+/* clicks fall through to the windows behind, the window is never activated  */
+/* (it also makes the library's own foreground grab a no-op) and, in true    */
+/* exclusive fullscreen, the click moves focus away and the device is lost.  */
+/* So: keep the click-through styles off the game window and give it         */
+/* foreground when NV3D comes up.                                            */
+/* ------------------------------------------------------------------------- */
+
+/* NV3D-Lib subclasses the window it renders on and, while its "click-through" flag is set,
+ * answers WM_NCHITTEST with HTTRANSPARENT.  On the game's own window that sends every mouse
+ * click to the windows behind it.  We subclass OUTSIDE the library's proc and never let that
+ * answer through: hit-testing falls back to the default (client area = HTCLIENT). */
+static WNDPROC g_host_prev_proc   = NULL;
+static HWND    g_host_subclassed  = NULL;
+
+static LRESULT CALLBACK nv3d_host_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_NCHITTEST)
+        return DefWindowProcW(h, msg, wp, lp);
+    return CallWindowProcW(g_host_prev_proc, h, msg, wp, lp);
+}
+
+static void nv3d_install_host_subclass(HWND host)
+{
+    if (g_host_subclassed == host)
+        return;
+    WNDPROC cur = (WNDPROC)GetWindowLongPtrW(host, GWLP_WNDPROC);
+    if (!cur || cur == nv3d_host_wndproc)
+        return;
+    g_host_prev_proc = cur;
+    SetLastError(0);
+    WNDPROC old = (WNDPROC)SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)nv3d_host_wndproc);
+    g_host_subclassed = host;
+    NV3D_LOG("host keeper: hit-test override installed on game window %p (prev proc %p, old %p, err %lu)",
+             (void *)host, (void *)cur, (void *)old, (unsigned long)GetLastError());
+}
+
+static DWORD WINAPI nv3d_host_keeper_proc(LPVOID)
+{
+    unsigned strip_logs = 0, focus_tries = 0;
+    bool focused = false;
+
+    NV3D_LOG("host keeper started (window %p)", (void *)g_host_hwnd);
+    while (!g_keeper_stop)
+    {
+        Sleep(50);
+        HWND host = g_host_hwnd;
+        if (!host || !IsWindow(host))
+            continue;
+
+        nv3d_install_host_subclass(host);
+
+        LONG_PTR ex = GetWindowLongPtrW(host, GWL_EXSTYLE);
+        if (ex & (WS_EX_TRANSPARENT | WS_EX_LAYERED))
+        {
+            SetWindowLongPtrW(host, GWL_EXSTYLE, ex & ~(LONG_PTR)(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+            SetWindowPos(host, NULL, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            if (strip_logs++ < 6)
+                NV3D_LOG("host keeper: removed click-through from game window %p (exstyle 0x%08lx -> 0x%08lx)",
+                         (void *)host, (unsigned long)ex,
+                         (unsigned long)(ex & ~(LONG_PTR)(WS_EX_TRANSPARENT | WS_EX_LAYERED)));
+        }
+
+        /* bring the game window to the foreground once NV3D is up (a few seconds of tries) */
+        if (!focused && focus_tries < 100)
+        {
+            HWND fg = GetForegroundWindow();
+            if (fg == host)
+            {
+                focused = true;
+                NV3D_LOG("host keeper: game window %p is foreground", (void *)host);
+            }
+            else
+            {
+                DWORD fg_pid = 0;
+                if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+                focus_tries++;
+                if (IsIconic(host))
+                    ShowWindow(host, SW_RESTORE);
+                BOOL ok = SetForegroundWindow(host);
+                if (!ok || GetForegroundWindow() != host)
+                    SwitchToThisWindow(host, TRUE);
+                if (focus_tries <= 3)
+                    NV3D_LOG("host keeper: foreground request #%u for %p (was %p pid %lu) -> %s",
+                             focus_tries, (void *)host, (void *)fg, (unsigned long)fg_pid,
+                             GetForegroundWindow() == host ? "ok" : "pending");
+            }
+        }
+    }
+    NV3D_LOG("host keeper stopped");
+    return 0;
+}
+
+static void nv3d_start_host_keeper(void)
+{
+    if (g_keeper_thread)
+        return;
+    g_keeper_stop = 0;
+    g_keeper_thread = CreateThread(NULL, 0, nv3d_host_keeper_proc, NULL, 0, NULL);
 }
 
 static void nv3d_start_keeper(void)
@@ -604,12 +816,105 @@ struct Nv3dCreateReq
     uint32_t         app_w, app_h;
     bool             tracked;
     bool             recreate;
+    bool             want_host;   /* host-window mode requested (window picked after the app-ready wait) */
+    HWND             host_hwnd;   /* non-NULL = D3D9 FSE device on the game window */
 };
+
+/* ---- window mode selection: separate popup (default) or the game's own window ---- */
+
+/* "Disable fullscreen optimizations" (true exclusive fullscreen) is stored as the
+ * DISABLEDXMAXIMIZEDWINDOWEDMODE compatibility layer for the exe. */
+static bool nv3d_fso_disabled(void)
+{
+    char exe[MAX_PATH];
+    if (!GetModuleFileNameA(NULL, exe, MAX_PATH))
+        return false;
+    static const HKEY roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    for (int r = 0; r < 2; r++)
+    {
+        HKEY k = NULL;
+        if (RegOpenKeyExA(roots[r],
+                          "Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers",
+                          0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS)
+            continue;
+        char data[1024];
+        DWORD sz = sizeof(data) - 1, type = 0;
+        LONG rc = RegQueryValueExA(k, exe, NULL, &type, (LPBYTE)data, &sz);
+        RegCloseKey(k);
+        if (rc == ERROR_SUCCESS && type == REG_SZ)
+        {
+            data[sz] = '\0';
+            if (strstr(data, "DISABLEDXMAXIMIZEDWINDOWEDMODE"))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* vks3d.ini [VKS3D] nv3d_host_window = auto (default) | 0 | 1
+ *   0    separate NV3D popup window (works with fullscreen optimizations enabled)
+ *   1    D3D9 FSE device on the game's own window (needed for true exclusive fullscreen)
+ *   auto = 1 only if "Disable fullscreen optimizations" is set for the exe, else 0 */
+static bool nv3d_want_host_window(StereoDevice *sd)
+{
+    char mode[24] = "auto";
+    char tmp[24];
+    if (ini_read_str(sd->global_ini, "VKS3D", "nv3d_host_window", tmp, sizeof(tmp)))
+        strcpy(mode, tmp);
+    if (ini_read_str(sd->local_ini, "VKS3D", "nv3d_host_window", tmp, sizeof(tmp)))
+        strcpy(mode, tmp);
+
+    bool fso_off = nv3d_fso_disabled();
+    bool want;
+    if (!_stricmp(mode, "1") || !_stricmp(mode, "true") || !_stricmp(mode, "yes") || !_stricmp(mode, "host"))
+        want = true;
+    else if (!_stricmp(mode, "0") || !_stricmp(mode, "false") || !_stricmp(mode, "no") || !_stricmp(mode, "popup"))
+        want = false;
+    else
+        want = fso_off;
+
+    NV3D_LOG("window mode request: nv3d_host_window='%s' fullscreen-optimizations-disabled=%d -> %s",
+             mode, fso_off ? 1 : 0, want ? "HOST WINDOW (game window is picked once it exists)" : "POPUP");
+    return want;
+}
+
+/* Give a freshly started app a moment to become visible and foreground before NV3D engages. */
+static HWND nv3d_wait_for_app_window(void)
+{
+    const DWORD self = GetCurrentProcessId();
+    HWND last_host = NULL;
+    for (int i = 0; i < 60; i++)             /* up to ~3 s */
+    {
+        Nv3dFindCtx c;
+        c.pid = self; c.popup = NULL; c.host = NULL; c.best = 0;
+        EnumWindows(nv3d_enum_cb, (LPARAM)&c);
+        if (c.host)
+            last_host = c.host;
+        if (c.host && IsWindowVisible(c.host) && !IsIconic(c.host))
+        {
+            HWND fg = GetForegroundWindow();
+            DWORD fg_pid = 0;
+            if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+            if (fg_pid == self || i >= 40)
+            {
+                NV3D_LOG("app window %p ready (foreground=%d) after %d ms", (void *)c.host, fg_pid == self ? 1 : 0, i * 50);
+                return c.host;
+            }
+        }
+        Sleep(50);
+    }
+    NV3D_LOG("app window wait timed out - continuing (window %p)", (void *)last_host);
+    return last_host;
+}
 
 static void nv3d_shutdown_global(void)
 {
     nv3d_stop_keeper();
     InterlockedExchange(&g_nv3d_modes_locked, 0);
+    InterlockedExchange(&g_host_mode, 0);
+    InterlockedExchange(&g_popup_mode, 0);
+    g_host_hwnd = NULL;
+    g_host_subclassed = NULL;
 
     AcquireSRWLockExclusive(&g_lock);
     NV3D::InterfaceVulkan *i = g_iface;
@@ -634,6 +939,16 @@ static DWORD WINAPI nv3d_create_proc(LPVOID arg)
 
     if (rq->recreate)
         nv3d_shutdown_global();
+
+    HWND app_wnd = nv3d_wait_for_app_window();
+    if (rq->want_host)
+    {
+        rq->host_hwnd = app_wnd;
+        if (app_wnd)
+            NV3D_LOG("create: host window %p selected", (void *)app_wnd);
+        else
+            NV3D_LOG("create: no game window found - using popup mode");
+    }
 
     /* Undo mode changes the app/DXVK made before us, then make sure the refresh rate is
      * one 3D Vision can use (90/100/110/120/144 Hz). */
@@ -665,24 +980,38 @@ static DWORD WINAPI nv3d_create_proc(LPVOID arg)
         nullptr);
 
     NV3D::InterfaceVulkan *iface = nullptr;
-    HRESULT hr = NV3D::CreateInterfaceVulkan(rq->inst, rq->phys, rq->dev, rq->qf, &params, &iface);
-    NV3D_LOG("create: CreateInterfaceVulkan hr=0x%08x iface=%p (+%llu ms)",
-             (unsigned)hr, (void *)iface, (unsigned long long)(GetTickCount64() - t0));
-    if (FAILED(hr) || !iface)
-    {
-        InterlockedExchange(&g_state, NV3D_FAILED);
-        free(rq);
-        return 0;
-    }
-
     HANDLE mem_handle = NULL, fence_handle = NULL;
-    hr = iface->InitSharedResources(eye_w * 2, eye_h, 87 /* DXGI_FORMAT_B8G8R8A8_UNORM */,
-                                    &mem_handle, &fence_handle);
-    NV3D_LOG("create: InitSharedResources hr=0x%08x (+%llu ms)",
-             (unsigned)hr, (unsigned long long)(GetTickCount64() - t0));
-    if (FAILED(hr))
+    HRESULT hr = E_FAIL;
+    for (int attempt = 0; attempt < 2; attempt++)
     {
-        iface->Delete();
+        params.host_hwnd = rq->host_hwnd;       /* NULL = library-owned popup */
+        iface = nullptr;
+        mem_handle = fence_handle = NULL;
+        hr = NV3D::CreateInterfaceVulkan(rq->inst, rq->phys, rq->dev, rq->qf, &params, &iface);
+        NV3D_LOG("create: CreateInterfaceVulkan(%s) hr=0x%08x iface=%p (+%llu ms)",
+                 rq->host_hwnd ? "host window" : "popup",
+                 (unsigned)hr, (void *)iface, (unsigned long long)(GetTickCount64() - t0));
+        if (SUCCEEDED(hr) && iface)
+        {
+            hr = iface->InitSharedResources(eye_w * 2, eye_h, 87 /* DXGI_FORMAT_B8G8R8A8_UNORM */,
+                                            &mem_handle, &fence_handle);
+            NV3D_LOG("create: InitSharedResources hr=0x%08x (+%llu ms)",
+                     (unsigned)hr, (unsigned long long)(GetTickCount64() - t0));
+            if (SUCCEEDED(hr))
+                break;
+            iface->Delete();
+            iface = nullptr;
+        }
+        if (rq->host_hwnd)
+        {
+            NV3D_LOG("create: host-window mode failed - falling back to popup mode");
+            rq->host_hwnd = NULL;
+            continue;
+        }
+        break;
+    }
+    if (!iface || FAILED(hr))
+    {
         InterlockedExchange(&g_state, NV3D_FAILED);
         free(rq);
         return 0;
@@ -700,8 +1029,15 @@ static DWORD WINAPI nv3d_create_proc(LPVOID arg)
 
     /* From now on NV3D owns the display mode. */
     nv3d_install_display_mode_hook();
+    g_host_hwnd = rq->host_hwnd;                       /* non-NULL only if host mode is really in use */
+    InterlockedExchange(&g_host_mode,  rq->host_hwnd ? 1 : 0);
+    InterlockedExchange(&g_popup_mode, rq->host_hwnd ? 0 : 1);
     InterlockedExchange(&g_nv3d_modes_locked, 1);
-    nv3d_start_keeper();
+    NV3D_LOG("window mode: %s", rq->host_hwnd ? "HOST WINDOW (D3D9 FSE on the game window)" : "POPUP (separate NV3D window)");
+    if (!rq->host_hwnd)
+        nv3d_start_keeper();
+    else
+        nv3d_start_host_keeper();
 
     InterlockedExchange(&g_state, NV3D_READY);
     NV3D_LOG("ready: shared texture %ux%u (per eye %ux%u), display mode locked (+%llu ms)",
@@ -732,6 +1068,8 @@ static void nv3d_start_create(StereoDevice *sd, uint32_t width, uint32_t height,
     const bool tracked = ini_flag(sd, "nv3d_tracked_game", false);
     NV3D_LOG("focus mode: %s (nv3d_tracked_game=%d)", tracked ? "tracked" : "legacy", tracked ? 1 : 0);
     rq->tracked = tracked;
+    rq->want_host = nv3d_want_host_window(sd);
+    rq->host_hwnd = NULL;
 
     VkPhysicalDeviceIDProperties id = {};
     id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
@@ -1060,6 +1398,14 @@ extern "C" VkResult nv3d_present(
     const uint32_t eye_h = g_eye_h;
     const bool     scaled = (sc->app_width != eye_w) || (sc->app_height != eye_h);
     const bool     bgra   = is_bgra_format(sc->format);
+    static uint32_t s_last_w = 0, s_last_h = 0; static VkFormat s_last_fmt = VK_FORMAT_UNDEFINED;
+    if (s_last_w != sc->app_width || s_last_h != sc->app_height || s_last_fmt != sc->format)
+    {
+        s_last_w = sc->app_width; s_last_h = sc->app_height; s_last_fmt = sc->format;
+        NV3D_LOG("present path: app %ux%u fmt=%d -> eye %ux%u via %s",
+                 sc->app_width, sc->app_height, (int)sc->format, eye_w, eye_h,
+                 (!scaled && bgra) ? "raw copy (layer0->left, layer1->right)" : "scaling blit (layer0->left, layer1->right)");
+    }
 
     if (!bgra && !s_warned_fmt)
     {

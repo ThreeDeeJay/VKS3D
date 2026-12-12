@@ -12364,6 +12364,119 @@ static const VkShaderModuleCreateInfo *stereo_stage_inline_spv(const VkPipelineS
     return NULL;
 }
 
+/* Semantic VSM fragment signatures:
+ * bit 0: output moments (z, z*z) from FragCoord.z
+ * bit 1: multi-tap, offset moment filtering into a vec2 output
+ */
+static uint32_t
+stereo_classify_vsm_fs(const uint32_t *w, size_t words)
+{
+    if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
+        return 0;
+    uint32_t bound = w[3];
+    uint8_t *fragcoord = calloc(bound, 1);
+    uint8_t *frag_z_ptr = calloc(bound, 1);
+    uint8_t *frag_z_value = calloc(bound, 1);
+    uint8_t *float_type = calloc(bound, 1);
+    uint8_t *vec2_type = calloc(bound, 1);
+    uint8_t *output_vec2 = calloc(bound, 1);
+    uint32_t *pointer_pointee = calloc(bound, sizeof(uint32_t));
+    uint32_t *pointer_storage = calloc(bound, sizeof(uint32_t));
+    uint32_t *constant_value = calloc(bound, sizeof(uint32_t));
+    uint8_t *constant_known = calloc(bound, 1);
+    if (!fragcoord || !frag_z_ptr || !frag_z_value || !float_type || !vec2_type || !output_vec2 || !pointer_pointee || !pointer_storage || !constant_value || !constant_known)
+    {
+        free(fragcoord); free(frag_z_ptr); free(frag_z_value); free(float_type); free(vec2_type); free(output_vec2); free(pointer_pointee); free(pointer_storage); free(constant_value); free(constant_known);
+        return 0;
+    }
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpDecorate && wc >= 4 && w[i + 2] == SpvDecorationBuiltIn && w[i + 3] == SpvBuiltInFragCoord && w[i + 1] < bound)
+            fragcoord[w[i + 1]] = 1;
+        else if (op == SpvOpTypeFloat && wc >= 3 && w[i + 1] < bound)
+            float_type[w[i + 1]] = 1;
+        else if (op == SpvOpTypeVector && wc >= 4 && w[i + 1] < bound && w[i + 3] >= 2 && w[i + 3] <= 4 && w[i + 2] < bound && float_type[w[i + 2]])
+            vec2_type[w[i + 1]] = 1;
+        else if (op == SpvOpTypePointer && wc >= 4 && w[i + 1] < bound)
+        {
+            pointer_storage[w[i + 1]] = w[i + 2];
+            pointer_pointee[w[i + 1]] = w[i + 3];
+        }
+        else if (op == SpvOpConstant && wc >= 4 && w[i + 2] < bound)
+        {
+            constant_value[w[i + 2]] = w[i + 3];
+            constant_known[w[i + 2]] = 1;
+        }
+        else if (op == SpvOpVariable && wc >= 4 && w[i + 2] < bound && w[i + 1] < bound)
+        {
+            if (w[i + 3] == SpvStorageClassInput && fragcoord[w[i + 2]])
+                fragcoord[w[i + 2]] = 2;
+            if (w[i + 3] == SpvStorageClassOutput && pointer_storage[w[i + 1]] == SpvStorageClassOutput && pointer_pointee[w[i + 1]] < bound && vec2_type[pointer_pointee[w[i + 1]]])
+                output_vec2[w[i + 2]] = 1;
+        }
+        i += wc;
+    }
+    uint32_t frag_z_loads = 0;
+    uint32_t moment_squares = 0;
+    uint32_t stores = 0;
+    uint32_t samples = 0;
+    uint32_t offset_samples = 0;
+    uint32_t extracts = 0;
+    uint32_t adds = 0;
+    uint32_t multiplies = 0;
+    uint32_t output_vec2_count = 0;
+    for (uint32_t id = 1; id < bound; ++id)
+        output_vec2_count += output_vec2[id] != 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpAccessChain && wc >= 5 && w[i + 2] < bound && w[i + 3] < bound)
+        {
+            uint32_t last = w[i + wc - 1];
+            if (fragcoord[w[i + 3]] == 2 && last < bound && constant_known[last] && constant_value[last] == 2)
+                frag_z_ptr[w[i + 2]] = 1;
+        }
+        else if (op == SpvOpLoad && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound && frag_z_ptr[w[i + 3]])
+        {
+            frag_z_value[w[i + 2]] = 1;
+            frag_z_loads++;
+        }
+        else if (op == SpvOpFMul && wc >= 5 && w[i + 3] == w[i + 4] && w[i + 3] < bound && frag_z_value[w[i + 3]])
+            moment_squares++;
+        else if (op == SpvOpStore && wc >= 3)
+            stores++;
+        else if ((op == SpvOpImageSampleImplicitLod || op == SpvOpImageSampleExplicitLod) && wc >= 6)
+        {
+            samples++;
+            if (w[i + 5] & 8)
+                offset_samples++;
+        }
+        else if (op == SpvOpCompositeExtract && wc >= 4)
+            extracts++;
+        else if (op == SpvOpFAdd && wc >= 5)
+            adds++;
+        else if (op == SpvOpFMul && wc >= 5)
+            multiplies++;
+        i += wc;
+    }
+    uint32_t result = 0;
+    if (frag_z_loads && moment_squares && output_vec2_count && stores >= 2)
+        result |= 1;
+    if (output_vec2_count && samples >= 2 && offset_samples >= 2 && extracts >= 4 && adds >= 2 && multiplies >= 2)
+        result |= 2;
+    STEREO_LOG("VSM_FS_CLASSIFY role=0x%x words=%zu frag_z=%u squares=%u outputs2=%u samples=%u offset_samples=%u extracts=%u adds=%u multiplies=%u stores=%u",
+        result,words,frag_z_loads,moment_squares,output_vec2_count,samples,offset_samples,extracts,adds,multiplies,stores);
+    free(fragcoord); free(frag_z_ptr); free(frag_z_value); free(float_type); free(vec2_type); free(output_vec2); free(pointer_pointee); free(pointer_storage); free(constant_value); free(constant_known);
+    return result;
+}
+
 /* Stage SPIR-V: cached shader module if known, else the inline
  * VkShaderModuleCreateInfo chained into the stage (DXVK GPL / module-less stages).
  * tmp is caller storage; the returned pointer is valid for the caller's scope. */
@@ -12461,6 +12574,29 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         STEREO_LOG("PIPE_GPL_ROUTE p=%u gpl=0x%x",p,gpl_flags);
         uint32_t view_mask = 0;
+        bool has_dynamic_rendering = false;
+        VkFormat dynamic_color0 = VK_FORMAT_UNDEFINED;
+        VkFormat dynamic_depth = VK_FORMAT_UNDEFINED;
+        VkFormat dynamic_stencil = VK_FORMAT_UNDEFINED;
+        uint32_t dynamic_color_count = 0;
+        uint64_t vs_hash = 0;
+        uint64_t fs_hash = 0;
+        uint32_t vsm_fs_role = 0;
+        for (uint32_t hs = 0; hs < ci->stageCount; hs++)
+        {
+            StereoShaderCache hash_tmp;
+            StereoShaderCache *hash_sc = stereo_stage_spv(sd, &ci->pStages[hs], &hash_tmp);
+            if (hash_sc)
+            {
+                if (ci->pStages[hs].stage == VK_SHADER_STAGE_VERTEX_BIT)
+                    vs_hash = hash_spv(hash_sc->spv, hash_sc->words);
+                else if (ci->pStages[hs].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+                {
+                    fs_hash = hash_spv(hash_sc->spv, hash_sc->words);
+                    vsm_fs_role = stereo_classify_vsm_fs(hash_sc->spv, hash_sc->words);
+                }
+            }
+        }
         /* ── Safety: Vulkan 1.3 dynamic rendering pipelines may not use pNext ── */
         while (base)
         {
@@ -12484,17 +12620,71 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                   ri->stencilAttachmentFormat);
                  rw->viewMask = 0x3;
                 }
+                has_dynamic_rendering = true;
                 view_mask = rw->viewMask;
+                dynamic_color_count = ri->colorAttachmentCount;
+                dynamic_depth = ri->depthAttachmentFormat;
+                dynamic_stencil = ri->stencilAttachmentFormat;
+                dynamic_color0 = (ri->colorAttachmentCount > 0 && ri->pColorAttachmentFormats) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
                 STEREO_LOG(
-                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u depth=%u stencil=%u",
+                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
                     p,
                     rw->viewMask,
                     ri->colorAttachmentCount,
+                    dynamic_color0,
                     ri->depthAttachmentFormat,
-                    ri->stencilAttachmentFormat);
+                    ri->stencilAttachmentFormat,
+                    gpl_flags,
+                    (unsigned long long)vs_hash,
+                    (unsigned long long)fs_hash);
+                for (uint32_t ca = 0; ca < ri->colorAttachmentCount; ca++)
+                {
+                    STEREO_LOG(
+                        "PIPE_RENDERING_COLOR p=%u attachment=%u format=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
+                        p,
+                        ca,
+                        ri->pColorAttachmentFormats ? ri->pColorAttachmentFormats[ca] : VK_FORMAT_UNDEFINED,
+                        gpl_flags,
+                        (unsigned long long)vs_hash,
+                        (unsigned long long)fs_hash);
+                }
             }
             base = base->pNext;
         }
+        bool dynamic_shadow_signature =
+            has_dynamic_rendering &&
+            (dynamic_color_count == 0 || dynamic_color0 == VK_FORMAT_R32_SFLOAT) &&
+            (dynamic_depth == VK_FORMAT_D16_UNORM ||
+             dynamic_depth == VK_FORMAT_X8_D24_UNORM_PACK32 ||
+             dynamic_depth == VK_FORMAT_D32_SFLOAT ||
+             dynamic_depth == VK_FORMAT_D16_UNORM_S8_UINT ||
+             dynamic_depth == VK_FORMAT_D24_UNORM_S8_UINT ||
+             dynamic_depth == VK_FORMAT_D32_SFLOAT_S8_UINT);
+        if (sd->stereo.mono_shadow && dynamic_shadow_signature)
+        {
+            STEREO_LOG("PIPE_SHADOW_DYNAMIC_SKIP p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u",p,view_mask,dynamic_color_count,dynamic_color0,dynamic_depth,dynamic_stencil);
+            goto PIPE_DECISION_CONTINUE;
+        }
+        if (sd->stereo.mono_shadow && (vsm_fs_role && (view_mask & 0x3) != 0))
+        {
+            STEREO_LOG("PIPE_SHADOW_VARIANCE_SKIP p=%u role=0x%x viewMask=0x%x dynamic=%u gpl=0x%x stages=%u",
+                p,vsm_fs_role,view_mask,has_dynamic_rendering,gpl_flags,ci->stageCount);
+            continue;
+        }
+        STEREO_LOG(
+            "PIPE_ATTACHMENT_CLASSIFY p=%u dynamic=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u shadow_signature=%u vsm_fs_role=0x%x gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
+            p,
+            has_dynamic_rendering,
+            view_mask,
+            dynamic_color_count,
+            dynamic_color0,
+            dynamic_depth,
+            dynamic_stencil,
+            dynamic_shadow_signature,
+            vsm_fs_role,
+            gpl_flags,
+            (unsigned long long)vs_hash,
+            (unsigned long long)fs_hash);
         if (!ci || ci->stageCount == 0 || !ci->pStages) {
             STEREO_LOG(
                 "PIPE_EMPTY_STAGE_PIPELINE p=%u rp=%p pNext=%p stageCount=%u pStages=%p isUI=%d isComputeLike=%d",
@@ -12600,19 +12790,68 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             ms_stage,
             (unsigned)has_fs,
             fs_stage);
+        STEREO_LOG("PIPE_STATE_SIGNATURE p=%u vs_hash=%016llx fs_hash=%016llx gpl=0x%x rp=%p rpi=%p in_mv=%u view_mask=0x%x dynamic=%u colors=%u color0=%u depth_format=%u stencil_format=%u topology=%u primitive_restart=%u depth_state=%u depth_test=%u depth_write=%u depth_compare=%u stencil_test=%u cull=%u front=%u polygon=%u bindings=%u attrs=%u blend_attachments=%u subpass=%u",
+            p,
+            (unsigned long long)vs_hash,
+            (unsigned long long)fs_hash,
+            gpl_flags,
+            (void*)ci->renderPass,
+            (void*)rpi,
+            in_mv_rp,
+            view_mask,
+            has_dynamic_rendering,
+            dynamic_color_count,
+            dynamic_color0,
+            dynamic_depth,
+            dynamic_stencil,
+            ci->pInputAssemblyState?ci->pInputAssemblyState->topology:UINT32_MAX,
+            ci->pInputAssemblyState?ci->pInputAssemblyState->primitiveRestartEnable:0,
+            ci->pDepthStencilState!=NULL,
+            ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,
+            ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,
+            ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:UINT32_MAX,
+            ci->pDepthStencilState?ci->pDepthStencilState->stencilTestEnable:0,
+            ci->pRasterizationState?ci->pRasterizationState->cullMode:UINT32_MAX,
+            ci->pRasterizationState?ci->pRasterizationState->frontFace:UINT32_MAX,
+            ci->pRasterizationState?ci->pRasterizationState->polygonMode:UINT32_MAX,
+            ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:UINT32_MAX,
+            ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:UINT32_MAX,
+            ci->pColorBlendState?ci->pColorBlendState->attachmentCount:UINT32_MAX,
+            ci->subpass);
+        if (ci->pVertexInputState && ci->pVertexInputState->pVertexAttributeDescriptions)
+        {
+            for (uint32_t pa = 0; pa < ci->pVertexInputState->vertexAttributeDescriptionCount; pa++)
+            {
+                const VkVertexInputAttributeDescription *ad = &ci->pVertexInputState->pVertexAttributeDescriptions[pa];
+                STEREO_LOG("PIPE_STATE_ATTR p=%u location=%u binding=%u format=%u offset=%u",p,ad->location,ad->binding,ad->format,ad->offset);
+            }
+        }
+        if (ci->pColorBlendState && ci->pColorBlendState->pAttachments)
+        {
+            for (uint32_t pb = 0; pb < ci->pColorBlendState->attachmentCount; pb++)
+            {
+                const VkPipelineColorBlendAttachmentState *ba = &ci->pColorBlendState->pAttachments[pb];
+                STEREO_LOG("PIPE_STATE_BLEND p=%u attachment=%u enable=%u src_color=%u dst_color=%u color_op=%u src_alpha=%u dst_alpha=%u alpha_op=%u write_mask=%u",p,pb,ba->blendEnable,ba->srcColorBlendFactor,ba->dstColorBlendFactor,ba->colorBlendOp,ba->srcAlphaBlendFactor,ba->dstAlphaBlendFactor,ba->alphaBlendOp,ba->colorWriteMask);
+            }
+        }
         for (uint32_t s2 = 0; s2 < ci->stageCount; s2++)
         {
-            StereoShaderCache *sc =
-            cache_find(sd, ci->pStages[s2].module);
+            StereoShaderCache stage_tmp;
+            const VkPipelineShaderStageCreateInfo *stage = &ci->pStages[s2];
+            const VkShaderModuleCreateInfo *inline_smci = stereo_stage_inline_spv(stage);
+            StereoShaderCache *sc = stereo_stage_spv(sd, stage, &stage_tmp);
+            uint64_t stage_hash = sc ? hash_spv(sc->spv, sc->words) : 0;
             STEREO_LOG(
-                "SHADER_STAGE p=%u index=%u stage=0x%x module=%p cached=%u hash=%016llx words=%zu",
+                "SHADER_STAGE p=%u index=%u stage=0x%x module=%p cached=%u inline=%u hash=%016llx words=%zu gpl=0x%x",
                 p,
                 s2,
-                ci->pStages[s2].stage,
-                (void*)ci->pStages[s2].module,
-                sc != NULL,
-                (unsigned long long)(sc ? hash_spv(sc->spv, sc->words) : 0),
-                sc ? sc->words : 0);
+                stage->stage,
+                (void*)stage->module,
+                cache_find(sd, stage->module) != NULL,
+                inline_smci != NULL,
+                (unsigned long long)stage_hash,
+                sc ? sc->words : 0,
+                gpl_flags);
         }
         uint32_t gs_input_count=0;
         uint64_t gs_hash=0;
@@ -12758,6 +12997,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                        ci->pVertexInputState->vertexBindingDescriptionCount == 0;
         bool vs_fullscreen = false;
         bool vs_quad_fs = false;
+        bool vs_procedural_index_quad = false;
         bool vs_screen_space = false;
         bool vs_background = false;
         bool vs_procedural_sky = false;
@@ -12779,6 +13019,19 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 vm.is_view_value = calloc(vm.value_capacity,sizeof(uint8_t));
                 if (vm.value_from_matrix && vm.is_matrix_type && vm.is_matrix_ptr && vm.is_proj_value && vm.is_view_value) {
                     spv_scan(&vm);
+                    bool vs_has_vertex_index = false;
+                    for (size_t bi = 5; bi < vs_cache->words;)
+                    {
+                        uint32_t bw = vs_cache->spv[bi] >> 16;
+                        uint32_t bo = vs_cache->spv[bi] & 0xffff;
+                        if (!bw || bi + bw > vs_cache->words)
+                            break;
+                        if (bo == SpvOpDecorate && bw >= 4 &&
+                            vs_cache->spv[bi + 2] == SpvDecorationBuiltIn &&
+                            vs_cache->spv[bi + 3] == SpvBuiltInVertexIndex)
+                            vs_has_vertex_index = true;
+                        bi += bw;
+                    }
                     bool vs_has_user_output = false;
                     bool vs_has_v3_user_output = false;
                     uint32_t vs_location_id = 0;
@@ -12866,6 +13119,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     bool vs_attr_buffer_position = vs_attr_buffer && !vm.proj_found;
                     bool vs_vector_matrix_geometry = vm.has_vector_matrix_ops && vm.dot_count > 0;
                     vs_quad_fs = !vm.has_matrix_ops && !vm.has_direct_position_write && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
+                    vs_procedural_index_quad = vm.exec_model == SpvExecVertex && vs_has_vertex_index && vs_has_user_output && !vs_has_v3_user_output && !vm.has_vertex_attr && !vm.has_buffer_var && !vm.has_matrix_ops && !vm.has_vector_matrix_ops && !vm.has_direct_position_write && !vm.has_v2_position_input && vm.pos_is_block && vm.location0_count == 2 && vs_quad_fs;
                     vs_fullscreen = !vm.has_matrix_ops && !vm.has_direct_position_write && vm.has_v2_position_input && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
                     vs_screen_space = vm.pos_is_block && !vm.has_matrix_ops && vm.has_v2_position_input && !vm.has_emit_vertex && vm.exec_model == SpvExecVertex && !vs_vector_matrix_geometry;
                     bool vs_z_one_position = false;
@@ -13032,6 +13286,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     const VkPipelineColorBlendAttachmentState *ba=&ci->pColorBlendState->pAttachments[0];
                     mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask!=0&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
                 }
+                bool mono_ui_shared_screen_pipeline=vs_screen_space&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==13;
+                bool mono_ui_shared_screen_candidate=sd->stereo.mono_ui&&mono_ui_shared_screen_pipeline&&mono_ui_depth_disabled&&mono_ui_alpha_blend;
                 bool mono_ui_passthrough_pipeline=ci->pDepthStencilState&&!ci->pDepthStencilState->depthTestEnable&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==3&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&mono_ui_alpha_blend;
                 bool mono_ui_passthrough_vs=vm.exec_model==SpvExecVertex&&vm.pos_is_block&&vm.has_v2_position_input&&!vm.has_matrix_ops&&!vm.has_vector_matrix_ops&&!vm.proj_found&&vm.dot_count==0&&!vm.has_direct_position_write&&!vm.has_emit_vertex&&vm.screen_has_zw_use;
                 bool mono_ui_always_depth_attrs=false;
@@ -13056,9 +13312,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 bool mono_ui_gs_candidate=sd->stereo.mono_ui&&has_gs&&mono_ui_gs_signature&&mono_ui_gs_pipeline_state;
                 bool mono_ui_always_depth_ui_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable&&ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 bool mono_ui_unprojected_vs=spv_vs_unprojected_attr_only(&vm);
+                bool mono_ui_multistream_pipeline=mono_ui_depth_disabled&&mono_ui_alpha_blend&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==2&&ci->pVertexInputState->vertexAttributeDescriptionCount>=16;
+                bool mono_ui_multistream_vs=vm.exec_model==SpvExecVertex&&vm.pos_is_block&&vm.has_matrix_ops&&vm.has_vector_matrix_ops&&vm.proj_found&&vm.dot_count>=8&&vm.has_vertex_attr&&vm.has_buffer_var;
+                bool mono_ui_multistream_candidate=sd->stereo.mono_ui&&!has_gs&&mono_ui_multistream_pipeline&&mono_ui_multistream_vs;
+                if(sd->stereo.mono_ui)
+                    STEREO_LOG("MONO_UI_MULTISTREAM hash=%016llx pipeline=%u shader=%u candidate=%u bindings=%u attrs=%u depth_disabled=%u alpha_blend=%u matrix=%u vmatrix=%u proj=%u dots=%u pos_block=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_ui_multistream_pipeline,mono_ui_multistream_vs,mono_ui_multistream_candidate,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,mono_ui_depth_disabled,mono_ui_alpha_blend,vm.has_matrix_ops,vm.has_vector_matrix_ops,vm.proj_found,vm.dot_count,vm.pos_is_block);
                 STEREO_LOG("MONO_UI_UNPROJECTED hash=%016llx unprojected=%u buffer_var=%u vertex_attr=%u matrix=%u dots=%u depth_disabled=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_ui_unprojected_vs,vm.has_buffer_var,vm.has_vertex_attr,vm.has_matrix_ops,vm.dot_count,mono_ui_depth_disabled);
-                bool mono_ui_vs_candidate=sd->stereo.mono_ui&&((mono_ui_depth_disabled&&(vs_screen_space||(mono_ui_menu_background&&vs_quad_fs&&!vm.has_matrix_ops&&!vm.has_direct_position_write)||mono_ui_unprojected_vs))||(mono_ui_passthrough_vs&&mono_ui_passthrough_pipeline)||(mono_ui_always_depth_vs&&mono_ui_always_depth_ui_state));
-                STEREO_LOG("PIPELINE_UI_GATE hash=%016llx gs_hash=%016llx mono_ui=%u has_gs=%u gs_inputs=%u gs_signature=%u gs_state=%u gs_skip=%u vs_skip=%u depth_test=%u depth_write=%u bindings=%u attrs=%u screen_space=%u menu_bg=%u quad_fs=%u matrix=%u direct_pos=%u passthrough_vs=%u passthrough_pipeline=%u alpha_blend=%u always_depth_vs=%d always_depth_pipeline=%d always_depth_attrs=%d depth_compare=%d cull=%d blend0=%d index_attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,sd->stereo.mono_ui,has_gs,gs_input_count,mono_ui_gs_signature,mono_ui_gs_pipeline_state,mono_ui_gs_candidate,mono_ui_vs_candidate,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,vs_screen_space,mono_ui_menu_background,vs_quad_fs,vm.has_matrix_ops,vm.has_direct_position_write,mono_ui_passthrough_vs,mono_ui_passthrough_pipeline,mono_ui_alpha_blend,mono_ui_always_depth_vs,mono_ui_always_depth_pipeline,mono_ui_always_depth_attrs,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:-1,ci->pRasterizationState?ci->pRasterizationState->cullMode:VK_CULL_MODE_FLAG_BITS_MAX_ENUM,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0);
+                bool mono_ui_vs_candidate=sd->stereo.mono_ui&&(mono_ui_shared_screen_candidate||(mono_ui_depth_disabled&&((vs_screen_space&&!mono_ui_shared_screen_pipeline)||(mono_ui_menu_background&&vs_quad_fs&&!vm.has_matrix_ops&&!vm.has_direct_position_write)||mono_ui_unprojected_vs))||(mono_ui_passthrough_vs&&mono_ui_passthrough_pipeline)||(mono_ui_always_depth_vs&&mono_ui_always_depth_ui_state)||mono_ui_multistream_candidate);
+                STEREO_LOG("PIPELINE_UI_GATE hash=%016llx gs_hash=%016llx mono_ui=%u has_gs=%u gs_inputs=%u gs_signature=%u gs_state=%u gs_skip=%u vs_skip=%u depth_test=%u depth_write=%u bindings=%u attrs=%u screen_space=%u shared_screen=%u shared_screen_candidate=%u menu_bg=%u quad_fs=%u matrix=%u direct_pos=%u passthrough_vs=%u passthrough_pipeline=%u alpha_blend=%u always_depth_vs=%d always_depth_pipeline=%d always_depth_attrs=%d depth_compare=%d cull=%d blend0=%d index_attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,sd->stereo.mono_ui,has_gs,gs_input_count,mono_ui_gs_signature,mono_ui_gs_pipeline_state,mono_ui_gs_candidate,mono_ui_vs_candidate,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,vs_screen_space,mono_ui_shared_screen_pipeline,mono_ui_shared_screen_candidate,mono_ui_menu_background,vs_quad_fs,vm.has_matrix_ops,vm.has_direct_position_write,mono_ui_passthrough_vs,mono_ui_passthrough_pipeline,mono_ui_alpha_blend,mono_ui_always_depth_vs,mono_ui_always_depth_pipeline,mono_ui_always_depth_attrs,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:-1,ci->pRasterizationState?ci->pRasterizationState->cullMode:VK_CULL_MODE_FLAG_BITS_MAX_ENUM,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0);
                 if(mono_ui_gs_candidate||mono_ui_vs_candidate)
                 {
                         STEREO_LOG("PIPELINE_UI_CANDIDATE hash=%016llx gs_hash=%016llx gs_inputs=%u gs_candidate=%u screen_space=%u depth_test=%u depth_write=%u depth_compare=%u topology=%u cull=%u front=%u bindings=%u attrs=%u subpass=%u matrix=%u vmatrix=%u v2pos=%u dots=%u",
@@ -13928,6 +14189,12 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             bool procedural_sky = vs_procedural_sky && sd->stereo.sky_extend;
             bool flatten_sky = vs_background && !vs_procedural_sky && sd->stereo.sky_flatten;
             bool force_sky_depth = flatten_sky || procedural_sky;
+            bool procedural_quad_pipeline = vs_procedural_index_quad && has_fs && gpl_flags == 0 && has_dynamic_rendering && dynamic_color_count == 1 && dynamic_color0 != VK_FORMAT_UNDEFINED && dynamic_depth == VK_FORMAT_UNDEFINED && ci->pDepthStencilState == NULL && ci->pInputAssemblyState && ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && ci->pVertexInputState && ci->pVertexInputState->vertexBindingDescriptionCount == 0 && ci->pVertexInputState->vertexAttributeDescriptionCount == 0 && ci->pColorBlendState && ci->pColorBlendState->pAttachments && ci->pColorBlendState->attachmentCount == 1 && !ci->pColorBlendState->pAttachments[0].blendEnable && ci->pColorBlendState->pAttachments[0].colorWriteMask != 0;
+            if (sd->stereo.mono_fullscreen_quad && procedural_quad_pipeline)
+            {
+                STEREO_LOG("PROCEDURAL_QUAD_VS_SKIP p=%u procedural=%u color=%u depth=%u blend=%u",p,vs_procedural_index_quad,dynamic_color0,dynamic_depth,ci->pColorBlendState->pAttachments[0].blendEnable);
+                continue;
+            }
             STEREO_LOG("VS_SKY_CLASS hash=%016llx background=%u procedural=%u flatten=%u quad_fs=%u matrix=%u uv_quad=%u",
                 (unsigned long long)hash_spv(e->spv, e->words),
                 vs_background,
