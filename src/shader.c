@@ -13163,7 +13163,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         uint32_t gs_output_vertices=0;
         if(has_gs&&gs_stage!=~0u)
         {
-            StereoShaderCache *gs_cache=cache_find(sd,ci->pStages[gs_stage].module);
+            StereoShaderCache gs_inline_tmp;
+            StereoShaderCache *gs_cache=stereo_stage_spv(sd,&ci->pStages[gs_stage],&gs_inline_tmp);
             if(gs_cache)
             {
                 SpvMod gs={0};
@@ -13171,7 +13172,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 gs.count=gs_cache->words;
                 if(has_gs&&gs_stage!=~0u)
                 {
-                    StereoShaderCache *gs_cache=cache_find(sd,ci->pStages[gs_stage].module);
+                    StereoShaderCache gs_inline_tmp2;
+                    StereoShaderCache *gs_cache=stereo_stage_spv(sd,&ci->pStages[gs_stage],&gs_inline_tmp2);
                     if(gs_cache&&gs_cache->spv&&gs_cache->words>=5)
                     {
                         SpvMod gs={0};
@@ -14141,8 +14143,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             continue;
         }
         if (has_gs && gs_stage != ~0u) {
+            StereoShaderCache gs_inline_tmp;
             StereoShaderCache *e =
-            cache_find(sd, ci->pStages[gs_stage].module);
+            stereo_stage_spv(sd, &ci->pStages[gs_stage], &gs_inline_tmp);
             if (!e) {
                 continue;
             }
