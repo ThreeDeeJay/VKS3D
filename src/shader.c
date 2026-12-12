@@ -14653,6 +14653,19 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 p,(unsigned)x->sType,(void *)x,(void *)x->pNext);
         }
         STEREO_LOG("PIPE_GPL p=%u flags=0x%llx gpl=0x%x libs=%u flags2=%u",(unsigned)p,(unsigned long long)pCI[p].flags,gpl_ci?(unsigned)gpl_ci->flags:0,lib_ci?(unsigned)lib_ci->libraryCount:0,flags2_ci?1:0);
+        if (lib_ci && lib_ci->pLibraries)
+        {
+            for (uint32_t lii=0;lii<lib_ci->libraryCount;lii++)
+            {
+                VkPipeline lib=lib_ci->pLibraries[lii];
+                StereoPipelineInfo *li=find_pipeline_info(sd,lib);
+                STEREO_LOG("PIPE_GPL_MEMBER p=%u index=%u lib=%p known=%u stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_fs=%u vs_hash=%016llx",
+                    p,lii,(void*)lib,li!=NULL,li?li->stage_count:0,
+                    li?(void*)li->vs_module:NULL,li?(void*)li->gs_module:NULL,li?(void*)li->fs_module:NULL,
+                    li?li->patched_vs:0,li?li->patched_fs:0,
+                    (unsigned long long)(li?li->vs_hash:0));
+            }
+        }
         STEREO_LOG(
             "PIPE_FINAL p=%u ci_rp=%p final_rp=%p stages=%u",
             p,
@@ -14775,7 +14788,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         res);
     for (uint32_t p = 0; p < N; p++) {
         STEREO_LOG(
-            "PIPE_CREATED pipe=%p result=%d rp=%p orig_rp=%p stages=%u",
+            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u",
+            p,
             (res == VK_SUCCESS) ? (void*)pP[p] : NULL,
             res,
             (void*)infos[p].renderPass,
