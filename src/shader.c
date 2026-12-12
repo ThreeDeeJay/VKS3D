@@ -13297,6 +13297,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                        ci->pVertexInputState->vertexBindingDescriptionCount == 0;
         bool vs_fullscreen = false;
         bool vs_quad_fs = false;
+        bool vs_matrix_quad = false;
         bool vs_procedural_index_quad = false;
         bool vs_screen_space = false;
         bool vs_background = false;
@@ -13419,6 +13420,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     bool vs_attr_buffer_position = vs_attr_buffer && !vm.proj_found;
                     bool vs_vector_matrix_geometry = vm.has_vector_matrix_ops && vm.dot_count > 0;
                     vs_quad_fs = !vm.has_matrix_ops && !vm.has_direct_position_write && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
+                    vs_matrix_quad = vm.has_matrix_ops && vm.proj_found && vm.has_buffer_var && vm.has_vertex_attr && vm.dot_count >= 4 && !vm.has_direct_position_write && ci->pInputAssemblyState && (ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP) && ci->pDepthStencilState && !ci->pDepthStencilState->depthTestEnable && !ci->pDepthStencilState->depthWriteEnable && ci->pRasterizationState && ci->pRasterizationState->cullMode == VK_CULL_MODE_NONE && ci->pVertexInputState && ci->pVertexInputState->vertexBindingDescriptionCount >= 2 && ci->pVertexInputState->vertexAttributeDescriptionCount >= 12;
+                    STEREO_LOG("VS_MATRIX_QUAD hash=%016llx candidate=%u matrix=%u proj=%u buffer=%u vertex_attr=%u dot=%u topology=%u depth_test=%u depth_write=%u bindings=%u attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vs_matrix_quad,vm.has_matrix_ops,vm.proj_found,vm.has_buffer_var,vm.has_vertex_attr,vm.dot_count,ci->pInputAssemblyState?ci->pInputAssemblyState->topology:UINT32_MAX,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:UINT32_MAX,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:UINT32_MAX,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:UINT32_MAX,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:UINT32_MAX);
                     vs_procedural_index_quad = vm.exec_model == SpvExecVertex && vs_has_vertex_index && vs_has_user_output && !vs_has_v3_user_output && !vm.has_vertex_attr && !vm.has_buffer_var && !vm.has_matrix_ops && !vm.has_vector_matrix_ops && !vm.has_direct_position_write && !vm.has_v2_position_input && vm.pos_is_block && vm.location0_count == 2 && vs_quad_fs;
                     vs_fullscreen = !vm.has_matrix_ops && !vm.has_direct_position_write && vm.has_v2_position_input && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
                     vs_screen_space = vm.pos_is_block && !vm.has_matrix_ops && vm.has_v2_position_input && !vm.has_emit_vertex && vm.exec_model == SpvExecVertex && !vs_vector_matrix_geometry;
@@ -14402,7 +14405,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             !has_tcs &&
             vs_stage != ~0u &&
             !vs_pure_quad &&
-            !(sd->stereo.mono_fullscreen_quad && vs_quad_fs))
+            !(sd->stereo.mono_fullscreen_quad && (vs_quad_fs || vs_matrix_quad)))
         {
             StereoShaderCache inline_e;
             StereoShaderCache *e=cache_find(sd, ci->pStages[vs_stage].module);
