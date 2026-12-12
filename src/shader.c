@@ -14242,6 +14242,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 st[gs_stage].module = tmp;
                 infos[p].pStages = st;
                 tmp_mod[p] = tmp;
+                STEREO_LOG("PIPE_GS_MODULE p=%u original=%p patched=%p hash=%016llx words=%zu",p,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
                 tst[p] = st;
                 infos[p].renderPass = pipeline_rp;
                 STEREO_LOG(
