@@ -1374,11 +1374,57 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
-    if (sd->stereo.multiview &&
+    bool dr_eligible = dr_stereo_eligible(sd, pRenderingInfo);
+    bool dr_upgrade = sd->stereo.multiview &&
         sd->stereo.enabled &&        
         !sd->stereo.shader_objects_mono &&
         modified.viewMask == 0 &&
-        dr_stereo_eligible(sd, pRenderingInfo))
+        dr_eligible;
+    STEREO_LOG("DR_BEGIN cb=%p viewMask=0x%x layers=%u colors=%u multiview=%u enabled=%u shader_mono=%u eligible=%u upgrade=%u",
+        (void*)commandBuffer,
+        pRenderingInfo->viewMask,
+        pRenderingInfo->layerCount,
+        pRenderingInfo->colorAttachmentCount,
+        (unsigned)sd->stereo.multiview,
+        (unsigned)sd->stereo.enabled,
+        (unsigned)sd->stereo.shader_objects_mono,
+        (unsigned)dr_eligible,
+        (unsigned)dr_upgrade);
+    if (pRenderingInfo->pColorAttachments)
+    {
+        for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++)
+        {
+            const VkRenderingAttachmentInfo *a = &pRenderingInfo->pColorAttachments[i];
+            STEREO_LOG("DR_COLOR index=%u view=%p upgraded=%u resolveMode=%u resolveView=%p resolveUpgraded=%u",
+                i,
+                (void*)(uintptr_t)a->imageView,
+                (unsigned)dr_view_upgraded(sd, a->imageView),
+                (unsigned)a->resolveMode,
+                (void*)(uintptr_t)a->resolveImageView,
+                (unsigned)(a->resolveMode != VK_RESOLVE_MODE_NONE && a->resolveImageView != VK_NULL_HANDLE && dr_view_upgraded(sd, a->resolveImageView)));
+        }
+    }
+    if (pRenderingInfo->pDepthAttachment)
+    {
+        const VkRenderingAttachmentInfo *a = pRenderingInfo->pDepthAttachment;
+        STEREO_LOG("DR_DEPTH view=%p upgraded=%u resolveMode=%u resolveView=%p resolveUpgraded=%u",
+            (void*)(uintptr_t)a->imageView,
+            (unsigned)dr_view_upgraded(sd, a->imageView),
+            (unsigned)a->resolveMode,
+            (void*)(uintptr_t)a->resolveImageView,
+            (unsigned)(a->resolveMode != VK_RESOLVE_MODE_NONE && a->resolveImageView != VK_NULL_HANDLE && dr_view_upgraded(sd, a->resolveImageView)));
+    }
+    if (pRenderingInfo->pStencilAttachment)
+    {
+        const VkRenderingAttachmentInfo *a = pRenderingInfo->pStencilAttachment;
+        STEREO_LOG("DR_STENCIL view=%p upgraded=%u resolveMode=%u resolveView=%p resolveUpgraded=%u",
+            (void*)(uintptr_t)a->imageView,
+            (unsigned)dr_view_upgraded(sd, a->imageView),
+            (unsigned)a->resolveMode,
+            (void*)(uintptr_t)a->resolveImageView,
+            (unsigned)(a->resolveMode != VK_RESOLVE_MODE_NONE && a->resolveImageView != VK_NULL_HANDLE && dr_view_upgraded(sd, a->resolveImageView)));
+    }
+    if (dr_upgrade)
     {
         modified.viewMask = 0x3;
         //STEREO_LOG(
@@ -1397,6 +1443,11 @@ stereo_CmdBeginRendering(
     //    sd->real.CmdBeginRendering,
     //    modified.viewMask,
     //    modified.layerCount);
+    STEREO_LOG("DR_FORWARD cb=%p original_viewMask=0x%x forwarded_viewMask=0x%x layers=%u",
+        (void*)commandBuffer,
+        pRenderingInfo->viewMask,
+        modified.viewMask,
+        modified.layerCount);
     sd->real.CmdBeginRendering(
         commandBuffer,
         &modified);
