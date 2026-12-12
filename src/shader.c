@@ -4513,47 +4513,6 @@ fs_var_index(
     return -1;
 }
 
-static uint32_t
-fs_descriptor_image_type(
-    const uint32_t *spv,
-    size_t word_count,
-    uint32_t type_id)
-{
-    for (uint32_t depth = 0; depth < 8; ++depth)
-    {
-        bool found = false;
-        for (size_t i = 5; i < word_count;)
-        {
-            uint32_t wc = spv[i] >> 16;
-            uint32_t op = spv[i] & 0xffffu;
-            if (!wc || i + wc > word_count)
-                break;
-            if (wc >= 2 && spv[i + 1] == type_id)
-            {
-                if (op == SpvOpTypeImage)
-                    return type_id;
-                if (op == SpvOpTypePointer && wc >= 4)
-                    type_id = spv[i + 3];
-                else if ((op == SpvOpTypeSampledImage ||
-                          op == SpvOpTypeArray ||
-                          op == SpvOpTypeRuntimeArray) && wc >= 3)
-                    type_id = spv[i + 2];
-                else
-                {
-                    i += wc;
-                    continue;
-                }
-                found = true;
-                break;
-            }
-            i += wc;
-        }
-        if (!found)
-            return 0;
-    }
-    return 0;
-}
-
 static void
 fs_dump_descriptor_chain(
     const FsScan *s,
@@ -4687,55 +4646,14 @@ uint32_t var)
     /*
      * Deferred rendering attachments:
      *
-     * set 0 binding 0 = depth/position
-     * set 0 binding 1 = normal
-     * set 0 binding 2 = albedo
-     * set 0 binding 3 = specular
-     * set 0 binding 4 = SSAO/deferred intermediate
-     *
-     * Existing array textures are material resources, not stereo
-     * render targets. Never append ViewIndex to their layer coordinates.
+     * binding 0 = depth/position
+     * binding 1 = normal
+     * binding 2 = albedo
+     * binding 3 = specular
+     * binding 4 = SSAO/deferred intermediate
      */
-    if (v->storage != SpvStorageClassUniformConstant ||
-        v->binding > 4)
-    {
-        STEREO_LOG(
-            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u reason=descriptor_layout",
-            var,
-            v->set,
-            v->binding,
-            v->storage);
-        return false;
-    }
-    bool has_image = false;
-    bool stereo = false;
-    for (uint32_t i = 0; i < s->n_img; ++i)
-    {
-        const FsImageInfo *img = &s->images[i];
-        if (img->owner_var != var)
-            continue;
-        has_image = true;
-        if (img->dim != SpvDim2D)
-        {
-            STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
-                var,
-                img->id,
-                img->dim,
-                img->arrayed);
-            return false;
-        }
-        stereo = true;
-        STEREO_LOG(
-            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
-            var,
-            img->id,
-            v->set,
-            v->binding,
-            img->arrayed,
-            img->patchable);
-    }
-    stereo = stereo && has_image;
+    bool stereo =
+        (v->binding <= 4);
     STEREO_LOG(
         "FS_BINDING_RESULT "
         "var=%u "
@@ -7029,14 +6947,6 @@ fs_prescan(
         bool found = false;
         for (uint32_t v = 0; v < s->n_var; ++v)
         {
-            STEREO_LOG(
-                "FS_IMAGE_OWNER_TEST image=%u var=%u varType=%u pointerType=%u descriptorPointerType=%u sampledType=%u",
-                src->id,
-                s->vars[v].id,
-                s->vars[v].type,
-                src->pointer_type,
-                src->descriptor_pointer_type,
-                src->sampled_type_id);
             if ((src->pointer_type &&
                 s->vars[v].type == src->pointer_type) ||
                 (src->descriptor_pointer_type &&
@@ -7054,14 +6964,6 @@ fs_prescan(
                 dst->owner_var = s->vars[v].id;
                 dst->binding   = s->vars[v].binding;
                 dst->set       = s->vars[v].set;
-                STEREO_LOG(
-                    "FS_IMAGE_OWNER_CLASSIFY image=%u owner=%u set=%u binding=%u dim=%u arrayed=%u",
-                    dst->id,
-                    dst->owner_var,
-                    dst->set,
-                    dst->binding,
-                    dst->dim,
-                    dst->arrayed);
                 dst->stereo =
                     fs_binding_is_stereo_attachment(
                         s,
@@ -7678,14 +7580,7 @@ bool spirv_patch_stereo_fs(
             bool sampled_type_reusable = s.images[img].sampled != 2 && s.images[img].sampled_type_id != 0;
             for (uint32_t other = 0; other < s.n_img; ++other)
             {
-                if (other == img || s.images[other].sampled_type_id != s.images[img].sampled_type_id)
-                    continue;
-                if (!s.images[other].stereo)
-                {
-                    sampled_type_reusable = false;
-                    break;
-                }
-                if (!s.images[other].patchable)
+                if (other == img || !s.images[other].patchable || s.images[other].sampled_type_id != s.images[img].sampled_type_id)
                     continue;
                 if (s.images[other].dim != s.images[img].dim || s.images[other].depth != s.images[img].depth || s.images[other].arrayed != s.images[img].arrayed || s.images[other].ms != s.images[img].ms || s.images[other].sampled != s.images[img].sampled || s.images[other].format != s.images[img].format)
                 {
@@ -8155,7 +8050,6 @@ bool spirv_patch_stereo_fs(
                     scan += sw;
                 }
                 if (!replacement_sampled_exists && compatible_image_type &&
-                    image->replacement_sampled_type == sampled_id &&
                     (replacement_pointer_emitted || pointer_uses_sampled_type))
                 {
                     sampled_words[2] = replacement_image;
@@ -8163,7 +8057,7 @@ bool spirv_patch_stereo_fs(
                 }
                 else
                 {
-                    STEREO_LOG("FS_PATCH_SAMPLED_IMAGE_KEEP sampled=%u targetImage=%u existingSampled=%u compatible=%u pointerEmitted=%u replacementSampled=%u", sampled_id, replacement_image, existing_sampled_id, compatible_image_type, replacement_pointer_emitted, image->replacement_sampled_type);
+                    STEREO_LOG("FS_PATCH_SAMPLED_IMAGE_KEEP sampled=%u targetImage=%u existingSampled=%u compatible=%u pointerEmitted=%u", sampled_id, replacement_image, existing_sampled_id, compatible_image_type, replacement_pointer_emitted);
                 }
                 break;
             }
@@ -9055,30 +8949,22 @@ bool spirv_patch_stereo_fs(
                     bool target_is_runtime_array =
                     (variable_target_type == image->runtime_array_type &&
                         image->replacement_runtime_array_type);
-                    if (!owner_match &&
-                        variable_target_type != image->id)
+                    if (owner_match)
                     {
-                        STEREO_LOG(
-                            "FS_VAR_OWNER_REJECT "
-                            "var=%u "
-                            "owner=%u "
-                            "targetType=%u "
-                            "image=%u "
-                            "sampledType=%u "
-                            "replacementSampled=%u",
-                            variable_id,
-                            image->owner_var,
-                            variable_target_type,
-                            image->id,
-                            image->sampled_type_id,
-                            image->replacement_sampled_type);
-                        continue;
+                        if (variable_target_type != 0 &&
+                            !target_is_image &&
+                            !target_is_sampled &&
+                            !target_is_runtime_array)
+                            continue;
                     }
-                    if (variable_target_type != 0 &&
-                        !target_is_image &&
-                        !target_is_sampled &&
-                        !target_is_runtime_array)
-                        continue;
+                    else
+                    {
+                        if (variable_target_type == 0 ||
+                            (!target_is_image &&
+                                !target_is_sampled &&
+                                !target_is_runtime_array))
+                            continue;
+                    }
                     uint32_t replacement_pointer =
                     target_is_runtime_array ?
                     image->replacement_descriptor_pointer_type :
@@ -9259,7 +9145,7 @@ bool spirv_patch_stereo_fs(
                             if (sop == SpvOpTypePointer &&
                                 sw >= 4 &&
                                 in[scan + 1] == replacement_pointer &&
-                                in[scan + 2] == in[i + 3] &&
+                                in[scan + 2] == SpvStorageClassUniformConstant &&
                                 in[scan + 3] == replacement_target)
                             {
                                 sb_push_n(&ob, &in[scan], sw);
@@ -9267,25 +9153,6 @@ bool spirv_patch_stereo_fs(
                                 break;
                             }
                             scan += sw;
-                        }
-                        if (!emitted_type[replacement_pointer])
-                        {
-                            uint32_t pointer_words[4] = {
-                                (4u << 16) | SpvOpTypePointer,
-                                replacement_pointer,
-                                in[i + 3],
-                                replacement_target
-                            };
-                            sb_push_n(&ob, pointer_words, 4);
-                            emitted_type[replacement_pointer] = true;
-                            STEREO_LOG(
-                                "FS_VAR_EMIT_POINTER "
-                                "var=%u "
-                                "pointer=%u "
-                                "target=%u",
-                                variable_id,
-                                replacement_pointer,
-                                replacement_target);
                         }
                     }
                     if (!emitted_type[replacement_pointer])
@@ -9537,17 +9404,12 @@ bool spirv_patch_stereo_fs(
             }
             memcpy(w, &in[i], wc * sizeof(uint32_t));
             uint32_t pointer_id = in[i + 3];
-            uint32_t pointer_owner = pointer_id;
-            int pointer_load = fs_find_load(&s, pointer_id);
-            if (pointer_load >= 0)
-                pointer_owner = s.loads[pointer_load].owner_var;
             uint32_t pointer_type = 0;
             uint32_t pointer_target = 0;
             STEREO_LOG(
                 "FS_LOAD_REWRITE_CHECK "
-                "ptr=%u owner=%u",
-                pointer_id,
-                pointer_owner);
+                "ptr=%u",
+                pointer_id);
             STEREO_LOG(
                 "FS_LOAD "
                 "off=%zu "
@@ -9646,7 +9508,7 @@ bool spirv_patch_stereo_fs(
             {
                 FsImageInfo *image = &s.images[j];
                 if (!image->stereo ||
-                    image->owner_var != pointer_owner ||
+                    image->owner_var != pointer_id ||
                     !image->replacement_pointer_type)
                     continue;
                 if (pointer_target == image->sampled_type_id &&
@@ -9976,8 +9838,6 @@ bool spirv_patch_stereo_fs(
              op == SpvOpImageSampleExplicitLod ||
              op == SpvOpImageSampleDrefImplicitLod ||
              op == SpvOpImageSampleDrefExplicitLod ||
-             op == SpvOpImageSampleProjDrefImplicitLod ||
-             op == SpvOpImageSampleProjDrefExplicitLod ||
              op == SpvOpImageGather ||
              op == SpvOpImageDrefGather))
         {
@@ -10365,13 +10225,6 @@ bool spirv_patch_stereo_fs(
             STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_v, samp_nid);
             uint32_t id_c3  = samp_nid++;
             STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_c3, samp_nid);
-            bool projected_dref =
-            (op == SpvOpImageSampleProjDrefImplicitLod ||
-                op == SpvOpImageSampleProjDrefExplicitLod);
-            uint32_t id_q = projected_dref ? samp_nid++ : 0;
-            uint32_t id_u_proj = projected_dref ? samp_nid++ : 0;
-            uint32_t id_v_proj = projected_dref ? samp_nid++ : 0;
-            uint32_t id_dref_proj = projected_dref ? samp_nid++ : 0;
             /* OpLoad %int %vi → id_lv */
             { uint32_t w[]={(4u<<16)|SpvOpLoad, new_int_id, id_lv, new_vi_id};
               sb_push_n(&ob,w,4); }
@@ -10384,23 +10237,8 @@ bool spirv_patch_stereo_fs(
             /* OpCompositeExtract %float coord 1 → id_v */
             { uint32_t w[]={(5u<<16)|SpvOpCompositeExtract, s.float_id, id_v, coord_id, 1};
               sb_push_n(&ob,w,5); }
-            uint32_t coord_x = id_u;
-            uint32_t coord_y = id_v;
-            if (projected_dref)
-            {
-                { uint32_t w[]={(5u<<16)|SpvOpCompositeExtract, s.float_id, id_q, coord_id, 2};
-                sb_push_n(&ob,w,5); }
-                { uint32_t w[]={(5u<<16)|SpvOpFDiv, s.float_id, id_u_proj, id_u, id_q};
-                sb_push_n(&ob,w,5); }
-                { uint32_t w[]={(5u<<16)|SpvOpFDiv, s.float_id, id_v_proj, id_v, id_q};
-                sb_push_n(&ob,w,5); }
-                { uint32_t w[]={(5u<<16)|SpvOpFDiv, s.float_id, id_dref_proj, in[i+5], id_q};
-                sb_push_n(&ob,w,5); }
-                coord_x = id_u_proj;
-                coord_y = id_v_proj;
-            }
-            /* OpCompositeConstruct %v3float coord_x coord_y id_cvt → id_c3 */
-            { uint32_t w[]={(6u<<16)|SpvOpCompositeConstruct, new_v3f_id, id_c3, coord_x, coord_y, id_cvt};
+            /* OpCompositeConstruct %v3float id_u id_v id_cvt → id_c3 */
+            { uint32_t w[]={(6u<<16)|SpvOpCompositeConstruct, new_v3f_id, id_c3, id_u, id_v, id_cvt};
               sb_push_n(&ob,w,6); }
             /* Emit modified sample instruction: word[4] = new coord */
             STEREO_LOG(
@@ -10447,38 +10285,12 @@ bool spirv_patch_stereo_fs(
                 in[i + 3],
                 in[i + 4],
                 id_c3);
-            uint32_t rewritten_opcode = op;
-            if (op == SpvOpImageSampleProjDrefImplicitLod)
-                rewritten_opcode = SpvOpImageSampleDrefImplicitLod;
-            else if (op == SpvOpImageSampleProjDrefExplicitLod)
-                rewritten_opcode = SpvOpImageSampleDrefExplicitLod;
-            sb_push(&ob, (in[i] & 0xffff0000u) | rewritten_opcode); /* opcode */
+            sb_push(&ob, in[i]);          /* opcode */
             sb_push(&ob, in[i+1]);        /* result type */
             sb_push(&ob, in[i+2]);        /* result id */
             sb_push(&ob, in[i+3]);        /* sampled image (unchanged) */
             sb_push(&ob, id_c3);          /* new 3D coordinate */
-            if (projected_dref)
-            {
-                STEREO_LOG(
-                    "FS_PROJECTED_DREF_REWRITE "
-                    "hash=%016llx source=%u target=%u sampledImage=%u "
-                    "coord=%u q=%u dref=%u newDref=%u layer=%u",
-                    (unsigned long long)h,
-                    op,
-                    rewritten_opcode,
-                    in[i+3],
-                    coord_id,
-                    id_q,
-                    in[i+5],
-                    id_dref_proj,
-                    id_cvt);
-                sb_push(&ob, id_dref_proj);
-                if (wc > 6) sb_push_n(&ob, &in[i+6], wc-6);
-            }
-            else
-            {
             if (wc > 5) sb_push_n(&ob, &in[i+5], wc-5); /* image operands */
-            }
             size_t out = ob.n - wc;
             STEREO_LOG(
                 "FS_EMIT_SAMPLE_IDS "
@@ -10538,15 +10350,15 @@ bool spirv_patch_stereo_fs(
             memcpy(w, &in[i], sizeof(w));
             uint32_t sampled_type = 0;
             uint32_t sampled_image_type = 0;
-            for (size_t scan = 5; scan < ob.n;)
+            for (size_t scan = 5; scan < in_c;)
             {
-                uint32_t sw = ob.w[scan] >> 16;
-                uint32_t sop = ob.w[scan] & 0xffffu;
-                if (sw == 0 || scan + sw > ob.n)
+                uint32_t sw = in[scan] >> 16;
+                uint32_t sop = in[scan] & 0xffffu;
+                if (sw == 0 || scan + sw > in_c)
                     break;
-                if (sop == SpvOpLoad && sw >= 4 && ob.w[scan + 2] == in[i + 3])
+                if (sop == SpvOpLoad && sw >= 4 && in[scan + 2] == in[i + 3])
                 {
-                    sampled_type = ob.w[scan + 1];
+                    sampled_type = in[scan + 1];
                     break;
                 }
                 scan += sw;
@@ -10682,9 +10494,28 @@ bool spirv_patch_stereo_fs(
                     owner);
                 for (uint32_t img = 0; img < s.n_img; ++img)
                 {
-                    if (s.images[img].owner_var != owner)
+                    if (s.images[img].dim != SpvDim2D)
                         continue;
-                    if (!s.images[img].stereo)
+                    if (s.images[img].id != w[1])
+                        continue;
+                    if (!s.images[img].replacement_type)
+                        continue;
+                    STEREO_LOG(
+                        "FS_PATCH_IMAGE_TYPE_REWRITE "
+                        "result=%u "
+                        "oldType=%u "
+                        "newType=%u "
+                        "image=%u",
+                        w[2],
+                        w[1],
+                        s.images[img].replacement_type,
+                        s.images[img].id);
+                    w[1] = s.images[img].replacement_type;
+                    break;
+                }
+                for (uint32_t img = 0; img < s.n_img; ++img)
+                {
+                    if (s.images[img].owner_var != owner)
                         continue;
                     if (s.images[img].dim != SpvDim2D)
                         continue;
@@ -10721,8 +10552,6 @@ bool spirv_patch_stereo_fs(
                 for (uint32_t img = 0; img < s.n_img; ++img)
                 {
                     if (s.images[img].owner_var != owner)
-                        continue;
-                    if (!s.images[img].stereo)
                         continue;
                     if (s.images[img].dim != SpvDim2D)
                         continue;
@@ -10924,17 +10753,15 @@ bool spirv_patch_stereo_fs(
         {
             uint32_t image_ssa = in[i + 3];
             uint32_t image_type = 0;
-            uint32_t image_owner = 0;
-            bool image_owner_known = fs_resolve_load_owner(&s, image_ssa, &image_owner);
-            for (size_t scan = 5; scan < ob.n;)
+            for (size_t scan = 5; scan < in_c;)
             {
-                uint32_t sw = ob.w[scan] >> 16;
-                uint32_t sop = ob.w[scan] & 0xffffu;
-                if (!sw || scan + sw > ob.n)
+                uint32_t sw = in[scan] >> 16;
+                uint32_t sop = in[scan] & 0xffffu;
+                if (!sw || scan + sw > in_c)
                     break;
-                if ((sop == SpvOpLoad && sw >= 4 && ob.w[scan + 2] == image_ssa) || (sop == SpvOpImage && sw >= 4 && ob.w[scan + 2] == image_ssa))
+                if ((sop == SpvOpLoad && sw >= 4 && in[scan + 2] == image_ssa) || (sop == SpvOpImage && sw >= 4 && in[scan + 2] == image_ssa))
                 {
-                    image_type = ob.w[scan + 1];
+                    image_type = in[scan + 1];
                     STEREO_LOG(
                         "FS_QSIZE_IMAGETYPE "
                         "image=%u "
@@ -10950,15 +10777,12 @@ bool spirv_patch_stereo_fs(
             int img_idx = -1;
             for (uint32_t ii = 0; ii < s.n_img; ++ii)
             {
-                if (!image_owner_known)
-                    continue;
-                if (!s.images[ii].stereo)
-                    continue;
                 if (s.images[ii].dim != SpvDim2D)
                     continue;
                 if (!s.images[ii].replacement_type)
                     continue;
-                if (s.images[ii].replacement_type != image_type)
+                if (s.images[ii].id != image_type &&
+                    s.images[ii].replacement_type != image_type)
                     continue;
                 img_idx = (int)ii;
                 STEREO_LOG(
@@ -11173,52 +10997,6 @@ bool spirv_patch_stereo_fs(
                     scan += sw;
                 }
             }
-            if (!matching_sampled_type && in[i+1] < id_bound)
-            {
-                uint32_t original_image_type = 0;
-                for (uint32_t img = 0; img < s.n_img; ++img)
-                {
-                    if (s.images[img].replacement_type == image_value_type ||
-                        s.images[img].replacement_runtime_array_type == image_value_type)
-                    {
-                        original_image_type = s.images[img].id;
-                        break;
-                    }
-                }
-                if (original_image_type)
-                {
-                    for (size_t scan = 5; scan < in_c;)
-                    {
-                        uint32_t sw = in[scan] >> 16;
-                        uint32_t sop = in[scan] & 0xffffu;
-                        if (!sw || scan + sw > in_c)
-                            break;
-                        if (sop == SpvOpTypeSampledImage && sw >= 3 && in[scan+2] == original_image_type)
-                        {
-                            matching_sampled_type = in[scan+1];
-                            break;
-                        }
-                        scan += sw;
-                    }
-                }
-            }
-            if (matching_sampled_type != in[i+1])
-            {
-                STEREO_LOG(
-                    "FS_SAMPLED_IMAGE_TYPE "
-                    "result=%u "
-                    "oldType=%u "
-                    "image=%u "
-                    "imageType=%u "
-                    "sampler=%u "
-                    "matchingType=%u",
-                    in[i+2],
-                    in[i+1],
-                    image_id,
-                    image_value_type,
-                    in[i+4],
-                    matching_sampled_type);
-            }
             if (matching_sampled_type)
             {
                 uint32_t w[5];
@@ -11322,20 +11100,20 @@ bool spirv_patch_stereo_fs(
             uint32_t fetch_image_type = 0;
             uint32_t fetch_def_opcode = 0;
             uint32_t fetch_def_type = 0;
-            for (size_t scan = 5; scan < ob.n;)
+            for (size_t scan = 5; scan < in_c;)
             {
-                uint32_t sw = ob.w[scan] >> 16;
-                uint32_t sop = ob.w[scan] & 0xffffu;
-                if (sw == 0 || scan + sw > ob.n)
+                uint32_t sw = in[scan] >> 16;
+                uint32_t sop = in[scan] & 0xffffu;
+                if (sw == 0 || scan + sw > in_c)
                     break;
                 bool has_result_type =
                 (sop == SpvOpLoad && sw >= 4) ||
                 (sop == SpvOpImage && sw >= 4) ||
                 (sop == SpvOpSampledImage && sw >= 5);
-                if (has_result_type && ob.w[scan + 2] == in[i + 3])
+                if (has_result_type && in[scan + 2] == in[i + 3])
                 {
                     fetch_def_opcode = sop;
-                    fetch_def_type = ob.w[scan + 1];
+                    fetch_def_type = in[scan + 1];
                     break;
                 }
                 scan += sw;
@@ -11358,17 +11136,17 @@ bool spirv_patch_stereo_fs(
                 else if (fetch_def_opcode == SpvOpSampledImage)
                 {
                     uint32_t sampled_image_type = fetch_def_type;
-                    for (size_t scan = 5; scan < ob.n;)
+                    for (size_t scan = 5; scan < in_c;)
                     {
-                        uint32_t sw = ob.w[scan] >> 16;
-                        uint32_t sop = ob.w[scan] & 0xffffu;
-                        if (sw == 0 || scan + sw > ob.n)
+                        uint32_t sw = in[scan] >> 16;
+                        uint32_t sop = in[scan] & 0xffffu;
+                        if (sw == 0 || scan + sw > in_c)
                             break;
                         if (sop == SpvOpTypeSampledImage &&
                             sw >= 3 &&
-                            ob.w[scan + 1] == sampled_image_type)
+                            in[scan + 1] == sampled_image_type)
                         {
-                            fetch_image_type = ob.w[scan + 2];
+                            fetch_image_type = in[scan + 2];
                             break;
                         }
                         scan += sw;
@@ -11381,27 +11159,14 @@ bool spirv_patch_stereo_fs(
                 "imageType=%u",
                 in[i+3],
                 fetch_image_type);
-            bool fetch_stereo_attachment = fs_binding_is_stereo_attachment(&s, descriptor_var);
-            uint32_t descriptor_image_type = (vi >= 0) ? fs_descriptor_image_type(in, in_c, s.vars[vi].type) : 0;
-            STEREO_LOG(
-                "FS_FETCH_DESCRIPTOR_IMAGE_TYPE image=%u descriptor=%u originalType=%u",
-                in[i+3],
-                descriptor_var,
-                descriptor_image_type);
             for (uint32_t img = 0; img < s.n_img; ++img)
             {
-                if (!image_known || !descriptor_image_type)
-                    continue;
-                if (!s.images[img].stereo)
-                    continue;
-                if (s.images[img].id != descriptor_image_type)
-                    continue;
-                if (s.images[img].owner_var != UINT32_MAX &&
-                    s.images[img].owner_var != descriptor_var)
-                    continue;
                 if (!s.images[img].replacement_type)
                     continue;
-                if (s.images[img].replacement_type != fetch_image_type)
+                if (s.images[img].id != fetch_image_type &&
+                    s.images[img].replacement_type != fetch_image_type &&
+                    s.images[img].sampled_type_id != fetch_image_type &&
+                    s.images[img].replacement_sampled_type != fetch_image_type)
                     continue;
                 image_type_rewritten = true;
                 STEREO_LOG(
@@ -11418,6 +11183,7 @@ bool spirv_patch_stereo_fs(
                     s.images[img].replacement_type);
                 break;
             }
+            bool fetch_stereo_attachment = fs_binding_is_stereo_attachment(&s, descriptor_var);
             if (!fetch_stereo_attachment && !image_type_rewritten)
             {
                 STEREO_LOG(
@@ -12598,119 +12364,6 @@ static const VkShaderModuleCreateInfo *stereo_stage_inline_spv(const VkPipelineS
     return NULL;
 }
 
-/* Semantic VSM fragment signatures:
- * bit 0: output moments (z, z*z) from FragCoord.z
- * bit 1: multi-tap, offset moment filtering into a vec2 output
- */
-static uint32_t
-stereo_classify_vsm_fs(const uint32_t *w, size_t words)
-{
-    if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
-        return 0;
-    uint32_t bound = w[3];
-    uint8_t *fragcoord = calloc(bound, 1);
-    uint8_t *frag_z_ptr = calloc(bound, 1);
-    uint8_t *frag_z_value = calloc(bound, 1);
-    uint8_t *float_type = calloc(bound, 1);
-    uint8_t *vec2_type = calloc(bound, 1);
-    uint8_t *output_vec2 = calloc(bound, 1);
-    uint32_t *pointer_pointee = calloc(bound, sizeof(uint32_t));
-    uint32_t *pointer_storage = calloc(bound, sizeof(uint32_t));
-    uint32_t *constant_value = calloc(bound, sizeof(uint32_t));
-    uint8_t *constant_known = calloc(bound, 1);
-    if (!fragcoord || !frag_z_ptr || !frag_z_value || !float_type || !vec2_type || !output_vec2 || !pointer_pointee || !pointer_storage || !constant_value || !constant_known)
-    {
-        free(fragcoord); free(frag_z_ptr); free(frag_z_value); free(float_type); free(vec2_type); free(output_vec2); free(pointer_pointee); free(pointer_storage); free(constant_value); free(constant_known);
-        return 0;
-    }
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t wc = w[i] >> 16;
-        uint32_t op = w[i] & 0xffff;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpDecorate && wc >= 4 && w[i + 2] == SpvDecorationBuiltIn && w[i + 3] == SpvBuiltInFragCoord && w[i + 1] < bound)
-            fragcoord[w[i + 1]] = 1;
-        else if (op == SpvOpTypeFloat && wc >= 3 && w[i + 1] < bound)
-            float_type[w[i + 1]] = 1;
-        else if (op == SpvOpTypeVector && wc >= 4 && w[i + 1] < bound && w[i + 3] >= 2 && w[i + 3] <= 4 && w[i + 2] < bound && float_type[w[i + 2]])
-            vec2_type[w[i + 1]] = 1;
-        else if (op == SpvOpTypePointer && wc >= 4 && w[i + 1] < bound)
-        {
-            pointer_storage[w[i + 1]] = w[i + 2];
-            pointer_pointee[w[i + 1]] = w[i + 3];
-        }
-        else if (op == SpvOpConstant && wc >= 4 && w[i + 2] < bound)
-        {
-            constant_value[w[i + 2]] = w[i + 3];
-            constant_known[w[i + 2]] = 1;
-        }
-        else if (op == SpvOpVariable && wc >= 4 && w[i + 2] < bound && w[i + 1] < bound)
-        {
-            if (w[i + 3] == SpvStorageClassInput && fragcoord[w[i + 2]])
-                fragcoord[w[i + 2]] = 2;
-            if (w[i + 3] == SpvStorageClassOutput && pointer_storage[w[i + 1]] == SpvStorageClassOutput && pointer_pointee[w[i + 1]] < bound && vec2_type[pointer_pointee[w[i + 1]]])
-                output_vec2[w[i + 2]] = 1;
-        }
-        i += wc;
-    }
-    uint32_t frag_z_loads = 0;
-    uint32_t moment_squares = 0;
-    uint32_t stores = 0;
-    uint32_t samples = 0;
-    uint32_t offset_samples = 0;
-    uint32_t extracts = 0;
-    uint32_t adds = 0;
-    uint32_t multiplies = 0;
-    uint32_t output_vec2_count = 0;
-    for (uint32_t id = 1; id < bound; ++id)
-        output_vec2_count += output_vec2[id] != 0;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t wc = w[i] >> 16;
-        uint32_t op = w[i] & 0xffff;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpAccessChain && wc >= 5 && w[i + 2] < bound && w[i + 3] < bound)
-        {
-            uint32_t last = w[i + wc - 1];
-            if (fragcoord[w[i + 3]] == 2 && last < bound && constant_known[last] && constant_value[last] == 2)
-                frag_z_ptr[w[i + 2]] = 1;
-        }
-        else if (op == SpvOpLoad && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound && frag_z_ptr[w[i + 3]])
-        {
-            frag_z_value[w[i + 2]] = 1;
-            frag_z_loads++;
-        }
-        else if (op == SpvOpFMul && wc >= 5 && w[i + 3] == w[i + 4] && w[i + 3] < bound && frag_z_value[w[i + 3]])
-            moment_squares++;
-        else if (op == SpvOpStore && wc >= 3)
-            stores++;
-        else if ((op == SpvOpImageSampleImplicitLod || op == SpvOpImageSampleExplicitLod) && wc >= 6)
-        {
-            samples++;
-            if (w[i + 5] & 8)
-                offset_samples++;
-        }
-        else if (op == SpvOpCompositeExtract && wc >= 4)
-            extracts++;
-        else if (op == SpvOpFAdd && wc >= 5)
-            adds++;
-        else if (op == SpvOpFMul && wc >= 5)
-            multiplies++;
-        i += wc;
-    }
-    uint32_t result = 0;
-    if (frag_z_loads && moment_squares && output_vec2_count && stores >= 2)
-        result |= 1;
-    if (output_vec2_count && samples >= 2 && offset_samples >= 2 && extracts >= 4 && adds >= 2 && multiplies >= 2)
-        result |= 2;
-    STEREO_LOG("VSM_FS_CLASSIFY role=0x%x words=%zu frag_z=%u squares=%u outputs2=%u samples=%u offset_samples=%u extracts=%u adds=%u multiplies=%u stores=%u",
-        result,words,frag_z_loads,moment_squares,output_vec2_count,samples,offset_samples,extracts,adds,multiplies,stores);
-    free(fragcoord); free(frag_z_ptr); free(frag_z_value); free(float_type); free(vec2_type); free(output_vec2); free(pointer_pointee); free(pointer_storage); free(constant_value); free(constant_known);
-    return result;
-}
-
 /* Stage SPIR-V: cached shader module if known, else the inline
  * VkShaderModuleCreateInfo chained into the stage (DXVK GPL / module-less stages).
  * tmp is caller storage; the returned pointer is valid for the caller's scope. */
@@ -12759,7 +12412,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     if (!sd->stereo.enabled)
         return sd->real.CreateGraphicsPipelines(sd->real_device,pc,N,pCI,pAlloc,pP);
     VkShaderModule                   *tmp_mod = calloc(N, sizeof(VkShaderModule));
-    VkShaderModule                   *tmp_fs_mod = calloc(N, sizeof(VkShaderModule));
     VkPipelineShaderStageCreateInfo **tst     = calloc(N, sizeof(void*));
     VkGraphicsPipelineCreateInfo     *infos   = malloc(N * sizeof(*infos));
     StereoDebugCtx                   *dbg_out = calloc(N, sizeof(*dbg_out));
@@ -12770,8 +12422,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         dbg_out[i].proj_member_mask     = UINT32_MAX;
         dbg_out[i].proj_var             = UINT32_MAX;
     }
-    if (!tmp_mod||!tmp_fs_mod||!tst||!infos) {
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+    if (!tmp_mod||!tst||!infos) {
+        free(tmp_mod); free(tst); free(infos);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     memcpy(infos, pCI, N * sizeof(*infos));
@@ -12809,29 +12461,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         STEREO_LOG("PIPE_GPL_ROUTE p=%u gpl=0x%x",p,gpl_flags);
         uint32_t view_mask = 0;
-        bool has_dynamic_rendering = false;
-        VkFormat dynamic_color0 = VK_FORMAT_UNDEFINED;
-        VkFormat dynamic_depth = VK_FORMAT_UNDEFINED;
-        VkFormat dynamic_stencil = VK_FORMAT_UNDEFINED;
-        uint32_t dynamic_color_count = 0;
-        uint64_t vs_hash = 0;
-        uint64_t fs_hash = 0;
-        uint32_t vsm_fs_role = 0;
-        for (uint32_t hs = 0; hs < ci->stageCount; hs++)
-        {
-            StereoShaderCache hash_tmp;
-            StereoShaderCache *hash_sc = stereo_stage_spv(sd, &ci->pStages[hs], &hash_tmp);
-            if (hash_sc)
-            {
-                if (ci->pStages[hs].stage == VK_SHADER_STAGE_VERTEX_BIT)
-                    vs_hash = hash_spv(hash_sc->spv, hash_sc->words);
-                else if (ci->pStages[hs].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
-                {
-                    fs_hash = hash_spv(hash_sc->spv, hash_sc->words);
-                    vsm_fs_role = stereo_classify_vsm_fs(hash_sc->spv, hash_sc->words);
-                }
-            }
-        }
         /* ── Safety: Vulkan 1.3 dynamic rendering pipelines may not use pNext ── */
         while (base)
         {
@@ -12855,71 +12484,17 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                   ri->stencilAttachmentFormat);
                  rw->viewMask = 0x3;
                 }
-                has_dynamic_rendering = true;
                 view_mask = rw->viewMask;
-                dynamic_color_count = ri->colorAttachmentCount;
-                dynamic_depth = ri->depthAttachmentFormat;
-                dynamic_stencil = ri->stencilAttachmentFormat;
-                dynamic_color0 = (ri->colorAttachmentCount > 0 && ri->pColorAttachmentFormats) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
                 STEREO_LOG(
-                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
+                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u depth=%u stencil=%u",
                     p,
                     rw->viewMask,
                     ri->colorAttachmentCount,
-                    dynamic_color0,
                     ri->depthAttachmentFormat,
-                    ri->stencilAttachmentFormat,
-                    gpl_flags,
-                    (unsigned long long)vs_hash,
-                    (unsigned long long)fs_hash);
-                for (uint32_t ca = 0; ca < ri->colorAttachmentCount; ca++)
-                {
-                    STEREO_LOG(
-                        "PIPE_RENDERING_COLOR p=%u attachment=%u format=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
-                        p,
-                        ca,
-                        ri->pColorAttachmentFormats ? ri->pColorAttachmentFormats[ca] : VK_FORMAT_UNDEFINED,
-                        gpl_flags,
-                        (unsigned long long)vs_hash,
-                        (unsigned long long)fs_hash);
-                }
+                    ri->stencilAttachmentFormat);
             }
             base = base->pNext;
         }
-        bool dynamic_shadow_signature =
-            has_dynamic_rendering &&
-            (dynamic_color_count == 0 || dynamic_color0 == VK_FORMAT_R32_SFLOAT) &&
-            (dynamic_depth == VK_FORMAT_D16_UNORM ||
-             dynamic_depth == VK_FORMAT_X8_D24_UNORM_PACK32 ||
-             dynamic_depth == VK_FORMAT_D32_SFLOAT ||
-             dynamic_depth == VK_FORMAT_D16_UNORM_S8_UINT ||
-             dynamic_depth == VK_FORMAT_D24_UNORM_S8_UINT ||
-             dynamic_depth == VK_FORMAT_D32_SFLOAT_S8_UINT);
-        if (sd->stereo.mono_shadow && dynamic_shadow_signature)
-        {
-            STEREO_LOG("PIPE_SHADOW_DYNAMIC_SKIP p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u",p,view_mask,dynamic_color_count,dynamic_color0,dynamic_depth,dynamic_stencil);
-            goto PIPE_DECISION_CONTINUE;
-        }
-        if (sd->stereo.mono_shadow && (vsm_fs_role && (view_mask & 0x3) != 0))
-        {
-            STEREO_LOG("PIPE_SHADOW_VARIANCE_SKIP p=%u role=0x%x viewMask=0x%x dynamic=%u gpl=0x%x stages=%u",
-                p,vsm_fs_role,view_mask,has_dynamic_rendering,gpl_flags,ci->stageCount);
-            continue;
-        }
-        STEREO_LOG(
-            "PIPE_ATTACHMENT_CLASSIFY p=%u dynamic=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u shadow_signature=%u vsm_fs_role=0x%x gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
-            p,
-            has_dynamic_rendering,
-            view_mask,
-            dynamic_color_count,
-            dynamic_color0,
-            dynamic_depth,
-            dynamic_stencil,
-            dynamic_shadow_signature,
-            vsm_fs_role,
-            gpl_flags,
-            (unsigned long long)vs_hash,
-            (unsigned long long)fs_hash);
         if (!ci || ci->stageCount == 0 || !ci->pStages) {
             STEREO_LOG(
                 "PIPE_EMPTY_STAGE_PIPELINE p=%u rp=%p pNext=%p stageCount=%u pStages=%p isUI=%d isComputeLike=%d",
@@ -13025,68 +12600,19 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             ms_stage,
             (unsigned)has_fs,
             fs_stage);
-        STEREO_LOG("PIPE_STATE_SIGNATURE p=%u vs_hash=%016llx fs_hash=%016llx gpl=0x%x rp=%p rpi=%p in_mv=%u view_mask=0x%x dynamic=%u colors=%u color0=%u depth_format=%u stencil_format=%u topology=%u primitive_restart=%u depth_state=%u depth_test=%u depth_write=%u depth_compare=%u stencil_test=%u cull=%u front=%u polygon=%u bindings=%u attrs=%u blend_attachments=%u subpass=%u",
-            p,
-            (unsigned long long)vs_hash,
-            (unsigned long long)fs_hash,
-            gpl_flags,
-            (void*)ci->renderPass,
-            (void*)rpi,
-            in_mv_rp,
-            view_mask,
-            has_dynamic_rendering,
-            dynamic_color_count,
-            dynamic_color0,
-            dynamic_depth,
-            dynamic_stencil,
-            ci->pInputAssemblyState?ci->pInputAssemblyState->topology:UINT32_MAX,
-            ci->pInputAssemblyState?ci->pInputAssemblyState->primitiveRestartEnable:0,
-            ci->pDepthStencilState!=NULL,
-            ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,
-            ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,
-            ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:UINT32_MAX,
-            ci->pDepthStencilState?ci->pDepthStencilState->stencilTestEnable:0,
-            ci->pRasterizationState?ci->pRasterizationState->cullMode:UINT32_MAX,
-            ci->pRasterizationState?ci->pRasterizationState->frontFace:UINT32_MAX,
-            ci->pRasterizationState?ci->pRasterizationState->polygonMode:UINT32_MAX,
-            ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:UINT32_MAX,
-            ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:UINT32_MAX,
-            ci->pColorBlendState?ci->pColorBlendState->attachmentCount:UINT32_MAX,
-            ci->subpass);
-        if (ci->pVertexInputState && ci->pVertexInputState->pVertexAttributeDescriptions)
-        {
-            for (uint32_t pa = 0; pa < ci->pVertexInputState->vertexAttributeDescriptionCount; pa++)
-            {
-                const VkVertexInputAttributeDescription *ad = &ci->pVertexInputState->pVertexAttributeDescriptions[pa];
-                STEREO_LOG("PIPE_STATE_ATTR p=%u location=%u binding=%u format=%u offset=%u",p,ad->location,ad->binding,ad->format,ad->offset);
-            }
-        }
-        if (ci->pColorBlendState && ci->pColorBlendState->pAttachments)
-        {
-            for (uint32_t pb = 0; pb < ci->pColorBlendState->attachmentCount; pb++)
-            {
-                const VkPipelineColorBlendAttachmentState *ba = &ci->pColorBlendState->pAttachments[pb];
-                STEREO_LOG("PIPE_STATE_BLEND p=%u attachment=%u enable=%u src_color=%u dst_color=%u color_op=%u src_alpha=%u dst_alpha=%u alpha_op=%u write_mask=%u",p,pb,ba->blendEnable,ba->srcColorBlendFactor,ba->dstColorBlendFactor,ba->colorBlendOp,ba->srcAlphaBlendFactor,ba->dstAlphaBlendFactor,ba->alphaBlendOp,ba->colorWriteMask);
-            }
-        }
         for (uint32_t s2 = 0; s2 < ci->stageCount; s2++)
         {
-            StereoShaderCache stage_tmp;
-            const VkPipelineShaderStageCreateInfo *stage = &ci->pStages[s2];
-            const VkShaderModuleCreateInfo *inline_smci = stereo_stage_inline_spv(stage);
-            StereoShaderCache *sc = stereo_stage_spv(sd, stage, &stage_tmp);
-            uint64_t stage_hash = sc ? hash_spv(sc->spv, sc->words) : 0;
+            StereoShaderCache *sc =
+            cache_find(sd, ci->pStages[s2].module);
             STEREO_LOG(
-                "SHADER_STAGE p=%u index=%u stage=0x%x module=%p cached=%u inline=%u hash=%016llx words=%zu gpl=0x%x",
+                "SHADER_STAGE p=%u index=%u stage=0x%x module=%p cached=%u hash=%016llx words=%zu",
                 p,
                 s2,
-                stage->stage,
-                (void*)stage->module,
-                cache_find(sd, stage->module) != NULL,
-                inline_smci != NULL,
-                (unsigned long long)stage_hash,
-                sc ? sc->words : 0,
-                gpl_flags);
+                ci->pStages[s2].stage,
+                (void*)ci->pStages[s2].module,
+                sc != NULL,
+                (unsigned long long)(sc ? hash_spv(sc->spv, sc->words) : 0),
+                sc ? sc->words : 0);
         }
         uint32_t gs_input_count=0;
         uint64_t gs_hash=0;
@@ -13232,7 +12758,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                        ci->pVertexInputState->vertexBindingDescriptionCount == 0;
         bool vs_fullscreen = false;
         bool vs_quad_fs = false;
-        bool vs_procedural_index_quad = false;
         bool vs_screen_space = false;
         bool vs_background = false;
         bool vs_procedural_sky = false;
@@ -13254,19 +12779,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 vm.is_view_value = calloc(vm.value_capacity,sizeof(uint8_t));
                 if (vm.value_from_matrix && vm.is_matrix_type && vm.is_matrix_ptr && vm.is_proj_value && vm.is_view_value) {
                     spv_scan(&vm);
-                    bool vs_has_vertex_index = false;
-                    for (size_t bi = 5; bi < vs_cache->words;)
-                    {
-                        uint32_t bw = vs_cache->spv[bi] >> 16;
-                        uint32_t bo = vs_cache->spv[bi] & 0xffff;
-                        if (!bw || bi + bw > vs_cache->words)
-                            break;
-                        if (bo == SpvOpDecorate && bw >= 4 &&
-                            vs_cache->spv[bi + 2] == SpvDecorationBuiltIn &&
-                            vs_cache->spv[bi + 3] == SpvBuiltInVertexIndex)
-                            vs_has_vertex_index = true;
-                        bi += bw;
-                    }
                     bool vs_has_user_output = false;
                     bool vs_has_v3_user_output = false;
                     uint32_t vs_location_id = 0;
@@ -13354,7 +12866,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     bool vs_attr_buffer_position = vs_attr_buffer && !vm.proj_found;
                     bool vs_vector_matrix_geometry = vm.has_vector_matrix_ops && vm.dot_count > 0;
                     vs_quad_fs = !vm.has_matrix_ops && !vm.has_direct_position_write && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
-                    vs_procedural_index_quad = vm.exec_model == SpvExecVertex && vs_has_vertex_index && vs_has_user_output && !vs_has_v3_user_output && !vm.has_vertex_attr && !vm.has_buffer_var && !vm.has_matrix_ops && !vm.has_vector_matrix_ops && !vm.has_direct_position_write && !vm.has_v2_position_input && vm.pos_is_block && vm.location0_count == 2 && vs_quad_fs;
                     vs_fullscreen = !vm.has_matrix_ops && !vm.has_direct_position_write && vm.has_v2_position_input && !vs_attr_buffer_position && !vs_vector_matrix_geometry;
                     vs_screen_space = vm.pos_is_block && !vm.has_matrix_ops && vm.has_v2_position_input && !vm.has_emit_vertex && vm.exec_model == SpvExecVertex && !vs_vector_matrix_geometry;
                     bool vs_z_one_position = false;
@@ -13521,8 +13032,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     const VkPipelineColorBlendAttachmentState *ba=&ci->pColorBlendState->pAttachments[0];
                     mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask!=0&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
                 }
-                bool mono_ui_shared_screen_pipeline=vs_screen_space&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==13;
-                bool mono_ui_shared_screen_candidate=sd->stereo.mono_ui&&mono_ui_shared_screen_pipeline&&mono_ui_depth_disabled&&mono_ui_alpha_blend;
                 bool mono_ui_passthrough_pipeline=ci->pDepthStencilState&&!ci->pDepthStencilState->depthTestEnable&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==3&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&mono_ui_alpha_blend;
                 bool mono_ui_passthrough_vs=vm.exec_model==SpvExecVertex&&vm.pos_is_block&&vm.has_v2_position_input&&!vm.has_matrix_ops&&!vm.has_vector_matrix_ops&&!vm.proj_found&&vm.dot_count==0&&!vm.has_direct_position_write&&!vm.has_emit_vertex&&vm.screen_has_zw_use;
                 bool mono_ui_always_depth_attrs=false;
@@ -13547,14 +13056,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 bool mono_ui_gs_candidate=sd->stereo.mono_ui&&has_gs&&mono_ui_gs_signature&&mono_ui_gs_pipeline_state;
                 bool mono_ui_always_depth_ui_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable&&ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 bool mono_ui_unprojected_vs=spv_vs_unprojected_attr_only(&vm);
-                bool mono_ui_multistream_pipeline=mono_ui_depth_disabled&&mono_ui_alpha_blend&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==2&&ci->pVertexInputState->vertexAttributeDescriptionCount>=16;
-                bool mono_ui_multistream_vs=vm.exec_model==SpvExecVertex&&vm.pos_is_block&&vm.has_matrix_ops&&vm.has_vector_matrix_ops&&vm.proj_found&&vm.dot_count>=8&&vm.has_vertex_attr&&vm.has_buffer_var;
-                bool mono_ui_multistream_candidate=sd->stereo.mono_ui&&!has_gs&&mono_ui_multistream_pipeline&&mono_ui_multistream_vs;
-                if(sd->stereo.mono_ui)
-                    STEREO_LOG("MONO_UI_MULTISTREAM hash=%016llx pipeline=%u shader=%u candidate=%u bindings=%u attrs=%u depth_disabled=%u alpha_blend=%u matrix=%u vmatrix=%u proj=%u dots=%u pos_block=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_ui_multistream_pipeline,mono_ui_multistream_vs,mono_ui_multistream_candidate,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,mono_ui_depth_disabled,mono_ui_alpha_blend,vm.has_matrix_ops,vm.has_vector_matrix_ops,vm.proj_found,vm.dot_count,vm.pos_is_block);
                 STEREO_LOG("MONO_UI_UNPROJECTED hash=%016llx unprojected=%u buffer_var=%u vertex_attr=%u matrix=%u dots=%u depth_disabled=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_ui_unprojected_vs,vm.has_buffer_var,vm.has_vertex_attr,vm.has_matrix_ops,vm.dot_count,mono_ui_depth_disabled);
-                bool mono_ui_vs_candidate=sd->stereo.mono_ui&&(mono_ui_shared_screen_candidate||(mono_ui_depth_disabled&&((vs_screen_space&&!mono_ui_shared_screen_pipeline)||(mono_ui_menu_background&&vs_quad_fs&&!vm.has_matrix_ops&&!vm.has_direct_position_write)||mono_ui_unprojected_vs))||(mono_ui_passthrough_vs&&mono_ui_passthrough_pipeline)||(mono_ui_always_depth_vs&&mono_ui_always_depth_ui_state)||mono_ui_multistream_candidate);
-                STEREO_LOG("PIPELINE_UI_GATE hash=%016llx gs_hash=%016llx mono_ui=%u has_gs=%u gs_inputs=%u gs_signature=%u gs_state=%u gs_skip=%u vs_skip=%u depth_test=%u depth_write=%u bindings=%u attrs=%u screen_space=%u shared_screen=%u shared_screen_candidate=%u menu_bg=%u quad_fs=%u matrix=%u direct_pos=%u passthrough_vs=%u passthrough_pipeline=%u alpha_blend=%u always_depth_vs=%d always_depth_pipeline=%d always_depth_attrs=%d depth_compare=%d cull=%d blend0=%d index_attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,sd->stereo.mono_ui,has_gs,gs_input_count,mono_ui_gs_signature,mono_ui_gs_pipeline_state,mono_ui_gs_candidate,mono_ui_vs_candidate,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,vs_screen_space,mono_ui_shared_screen_pipeline,mono_ui_shared_screen_candidate,mono_ui_menu_background,vs_quad_fs,vm.has_matrix_ops,vm.has_direct_position_write,mono_ui_passthrough_vs,mono_ui_passthrough_pipeline,mono_ui_alpha_blend,mono_ui_always_depth_vs,mono_ui_always_depth_pipeline,mono_ui_always_depth_attrs,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:-1,ci->pRasterizationState?ci->pRasterizationState->cullMode:VK_CULL_MODE_FLAG_BITS_MAX_ENUM,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0);
+                bool mono_ui_vs_candidate=sd->stereo.mono_ui&&((mono_ui_depth_disabled&&(vs_screen_space||(mono_ui_menu_background&&vs_quad_fs&&!vm.has_matrix_ops&&!vm.has_direct_position_write)||mono_ui_unprojected_vs))||(mono_ui_passthrough_vs&&mono_ui_passthrough_pipeline)||(mono_ui_always_depth_vs&&mono_ui_always_depth_ui_state));
+                STEREO_LOG("PIPELINE_UI_GATE hash=%016llx gs_hash=%016llx mono_ui=%u has_gs=%u gs_inputs=%u gs_signature=%u gs_state=%u gs_skip=%u vs_skip=%u depth_test=%u depth_write=%u bindings=%u attrs=%u screen_space=%u menu_bg=%u quad_fs=%u matrix=%u direct_pos=%u passthrough_vs=%u passthrough_pipeline=%u alpha_blend=%u always_depth_vs=%d always_depth_pipeline=%d always_depth_attrs=%d depth_compare=%d cull=%d blend0=%d index_attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,sd->stereo.mono_ui,has_gs,gs_input_count,mono_ui_gs_signature,mono_ui_gs_pipeline_state,mono_ui_gs_candidate,mono_ui_vs_candidate,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,vs_screen_space,mono_ui_menu_background,vs_quad_fs,vm.has_matrix_ops,vm.has_direct_position_write,mono_ui_passthrough_vs,mono_ui_passthrough_pipeline,mono_ui_alpha_blend,mono_ui_always_depth_vs,mono_ui_always_depth_pipeline,mono_ui_always_depth_attrs,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:-1,ci->pRasterizationState?ci->pRasterizationState->cullMode:VK_CULL_MODE_FLAG_BITS_MAX_ENUM,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0);
                 if(mono_ui_gs_candidate||mono_ui_vs_candidate)
                 {
                         STEREO_LOG("PIPELINE_UI_CANDIDATE hash=%016llx gs_hash=%016llx gs_inputs=%u gs_candidate=%u screen_space=%u depth_test=%u depth_write=%u depth_compare=%u topology=%u cull=%u front=%u bindings=%u attrs=%u subpass=%u matrix=%u vmatrix=%u v2pos=%u dots=%u",
@@ -13567,7 +13071,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount);
         STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((has_vs || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        if (((vs_fullscreen) || (is_quad && vs_quad_fs) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
@@ -13845,8 +13349,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (stereo_stage_inline_spv(&st[fs_s]))
             st[fs_s].pNext = NULL;
             infos[p].pStages = st;
-            STEREO_LOG("FS_PATCH_MODULE_CREATED p=%u module=%p",p,(void *)tmp);
-            tmp_fs_mod[p] = tmp;
+            STEREO_LOG("FS_PATCH_MODULE_CREATED p=%u module=%p",p,(void *)tmp_mod[p]);
+            tmp_mod[p] = tmp;
             tst[p] = st;
             infos[p].renderPass = pipeline_rp;
             STEREO_LOG("FS_STAGE_INSTALL p=%u fs_s=%u orig=%p patched=%p infos_stages=%u infos_pStages=%p st=%p",(unsigned)p,fs_s,(void*)ci->pStages[fs_s].module,(void*)infos[p].pStages[fs_s].module,infos[p].stageCount,(void*)infos[p].pStages,(void*)st);
@@ -13862,10 +13366,11 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 p,
                 sc2);
             STEREO_LOG(
-                "SHADER_PATH_FS p=%u patched_fs=1 has_vs=%u vs_stage=%u",
+                "SHADER_PATH_FINAL p=%u path=FS patched_fs=1 has_vs=%u vs_stage=%u",
                 p,
                 (unsigned)has_vs,
                 vs_stage);
+            continue;
             }
         }
         if (in_mv_rp &&
@@ -14326,8 +13831,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             has_vs &&
             !has_tcs &&
             vs_stage != ~0u &&
-            !vs_pure_quad &&
-            !(sd->stereo.mono_fullscreen_quad && vs_quad_fs))
+            !vs_pure_quad) 
         {
             StereoShaderCache inline_e;
             StereoShaderCache *e=cache_find(sd, ci->pStages[vs_stage].module);
@@ -14424,12 +13928,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             bool procedural_sky = vs_procedural_sky && sd->stereo.sky_extend;
             bool flatten_sky = vs_background && !vs_procedural_sky && sd->stereo.sky_flatten;
             bool force_sky_depth = flatten_sky || procedural_sky;
-            bool procedural_quad_pipeline = vs_procedural_index_quad && has_fs && gpl_flags == 0 && has_dynamic_rendering && dynamic_color_count == 1 && dynamic_color0 != VK_FORMAT_UNDEFINED && dynamic_depth == VK_FORMAT_UNDEFINED && ci->pDepthStencilState == NULL && ci->pInputAssemblyState && ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && ci->pVertexInputState && ci->pVertexInputState->vertexBindingDescriptionCount == 0 && ci->pVertexInputState->vertexAttributeDescriptionCount == 0 && ci->pColorBlendState && ci->pColorBlendState->pAttachments && ci->pColorBlendState->attachmentCount == 1 && !ci->pColorBlendState->pAttachments[0].blendEnable && ci->pColorBlendState->pAttachments[0].colorWriteMask != 0;
-            if (sd->stereo.mono_fullscreen_quad && procedural_quad_pipeline)
-            {
-                STEREO_LOG("PROCEDURAL_QUAD_VS_SKIP p=%u procedural=%u color=%u depth=%u blend=%u",p,vs_procedural_index_quad,dynamic_color0,dynamic_depth,ci->pColorBlendState->pAttachments[0].blendEnable);
-                continue;
-            }
             STEREO_LOG("VS_SKY_CLASS hash=%016llx background=%u procedural=%u flatten=%u quad_fs=%u matrix=%u uv_quad=%u",
                 (unsigned long long)hash_spv(e->spv, e->words),
                 vs_background,
@@ -14486,12 +13984,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (mr!=VK_SUCCESS) {
                 STEREO_ERR("Pipe %u PathB: VS module err %d",p,mr); continue; }
             uint32_t sc=ci->stageCount;
-            VkPipelineShaderStageCreateInfo *st=tst[p];
-            if (!st) {
-            st=malloc(sc*sizeof(*st));
+            VkPipelineShaderStageCreateInfo *st=malloc(sc*sizeof(*st));
             if (!st) { sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
             memcpy(st,ci->pStages,sc*sizeof(*st));
-            }
             st[vs_stage].module = tmp;
             if (stereo_stage_inline_spv(&st[vs_stage]))
             st[vs_stage].pNext = NULL;
@@ -14614,8 +14109,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 pst->stage,
                 (void *)pst->module,
                 (unsigned)(
-                    (pst->module == tmp_mod[p] && tmp_mod[p] != VK_NULL_HANDLE) ||
-                    (pst->module == tmp_fs_mod[p] && tmp_fs_mod[p] != VK_NULL_HANDLE)),
+                    tmp_mod[p] != VK_NULL_HANDLE &&
+                    pst->module == tmp_mod[p]),
                 has_identifier);
         }
     }
@@ -14667,11 +14162,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         {
             if (tmp_mod[p])
                 sd->real.DestroyShaderModule(sd->real_device,tmp_mod[p],NULL);
-            if (tmp_fs_mod[p])
-                sd->real.DestroyShaderModule(sd->real_device,tmp_fs_mod[p],NULL);
             free(tst[p]);
         }
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+        free(tmp_mod); free(tst); free(infos);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     for (uint32_t p=0;p<N;p++)
@@ -14766,8 +14259,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     {
                         info->fs_module = st->module;
                         info->patched_fs =
-                            (tmp_fs_mod[p] != VK_NULL_HANDLE &&
-                             st->module == tmp_fs_mod[p]);
+                            (tmp_mod[p] != VK_NULL_HANDLE &&
+                             st->module == tmp_mod[p]);
                         /*
                          * Always probe the fragment shader too.
                          * VS/TES may already have filled proj info, but FS can carry
@@ -14805,16 +14298,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             else
                 sd->real.DestroyShaderModule(sd->real_device,tmp_mod[p],NULL);
         }
-        if (tmp_fs_mod[p]) {
-            if (sd->tmp_module_count<MAX_TMP_MODULES)
-                sd->tmp_modules[sd->tmp_module_count++]=tmp_fs_mod[p];
-            else
-                sd->real.DestroyShaderModule(sd->real_device,tmp_fs_mod[p],NULL);
-        }
         free(tst[p]);
     }
     free(original_vs_hash);
-    free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+    free(tmp_mod); free(tst); free(infos);
     return res;
 }
 
