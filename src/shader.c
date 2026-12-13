@@ -13196,7 +13196,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 gpl_flags);
         }
         uint32_t gs_input_count=0;
-        uint64_t gs_hash=0;
         uint32_t gs_output_count=0;
         uint32_t gs_input_builtin_count=0;
         uint32_t gs_output_builtin_count=0;
