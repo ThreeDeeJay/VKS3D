@@ -14217,8 +14217,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
             uint32_t *patched = NULL;
             size_t pc2 = 0;
-            StereoDebugCtx *dbgB = &dbg_out[p];
-            *dbgB = (StereoDebugCtx){
+            StereoDebugCtx *dbgG = &dbg_out[p];
+            *dbgG = (StereoDebugCtx){
                 p,
                 ci->renderPass,
                 in_mv_rp,
@@ -14236,7 +14236,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 true,
                 false,
                 false,
-                dbgB))
+                dbgG))
             {
                 STEREO_LOG(
                     "Pipe %u PathGS: GS patch failed hash=%016llx",
