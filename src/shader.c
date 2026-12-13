@@ -14236,7 +14236,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 true,
                 false,
                 false,
-                dbgG))
+                dbgB))
             {
                 STEREO_LOG(
                     "Pipe %u PathGS: GS patch failed hash=%016llx",
