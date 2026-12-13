@@ -2526,6 +2526,84 @@ static bool stereo_skip_shader_patch(uint64_t spv_hash)
     return false;
 }
 
+static bool stereo_shader_is_disabled(uint64_t spv_hash)
+{
+    static bool disable_list_init;
+    static bool disable_all;
+    static char disable_list[1024];
+    if (!disable_list_init)
+    {
+        const char *env = stereo_getenv("VKS3D_DISABLE_SHADER");
+        if (env)
+        {
+            strncpy(disable_list, env, sizeof(disable_list) - 1);
+            disable_list[sizeof(disable_list) - 1] = '\0';
+            disable_all = strchr(disable_list, '*') != NULL;
+        }
+        disable_list_init = true;
+    }
+    if (!disable_list[0])
+        return false;
+    if (disable_all)
+    {
+        STEREO_LOG("SHADER_DISABLE_MATCH hash=%016llx reason=wildcard",(unsigned long long)spv_hash);
+        return true;
+    }
+    char hashstr[17];
+    snprintf(hashstr,sizeof(hashstr),"%016llx",(unsigned long long)spv_hash);
+    if (strstr(disable_list, hashstr))
+    {
+        STEREO_LOG("SHADER_DISABLE_MATCH hash=%s reason=hash",hashstr);
+        return true;
+    }
+    return false;
+}
+
+static bool stereo_disable_geometry_shader_spv(const uint32_t *in,size_t in_c,uint32_t **out,size_t *out_c,uint32_t *emit_count)
+{
+    if (!in || in_c < 5 || in[0] != SPIRV_MAGIC || !out || !out_c)
+        return false;
+    *out = NULL;
+    *out_c = 0;
+    if (emit_count)
+        *emit_count = 0;
+    uint32_t *copy = malloc(in_c * sizeof(uint32_t));
+    if (!copy)
+        return false;
+    memcpy(copy,in,in_c * sizeof(uint32_t));
+    bool is_geometry = false;
+    uint32_t emits = 0;
+    for (size_t i = 5; i < in_c;)
+    {
+        uint32_t op = copy[i] & 0xffffu;
+        uint32_t wc = copy[i] >> 16;
+        if (!wc || i + wc > in_c)
+        {
+            free(copy);
+            return false;
+        }
+        if (op == SpvOpEntryPoint && wc >= 3 && copy[i + 1] == SpvExecGeometry)
+            is_geometry = true;
+        if (op == SpvOpEmitVertex || op == SpvOpEmitStreamVertex)
+        {
+            for (uint32_t j = 0; j < wc; j++)
+                copy[i + j] = op_(0,1);
+            emits++;
+        }
+        i += wc;
+    }
+    if (!is_geometry || !emits)
+    {
+        free(copy);
+        return false;
+    }
+    *out = copy;
+    *out_c = in_c;
+    if (emit_count)
+        *emit_count = emits;
+    return true;
+}
+
 bool spirv_patch_stereo_mesh(
     const StereoConfig *cfg,
     const uint32_t *in,
@@ -14228,7 +14306,18 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 false,
                 false
             };
-            if (!spirv_patch_stereo_vertex(
+            uint32_t disabled_emit_count = 0;
+            bool shader_disabled = stereo_shader_is_disabled(spv_hash);
+            if (shader_disabled)
+            {
+                if (!stereo_disable_geometry_shader_spv(e->spv,e->words,&patched,&pc2,&disabled_emit_count))
+                {
+                    STEREO_LOG("SHADER_DISABLE_FAILED stage=geometry hash=%016llx",(unsigned long long)spv_hash);
+                    continue;
+                }
+                STEREO_LOG("SHADER_DISABLED stage=geometry hash=%016llx emits=%u words=%zu",(unsigned long long)spv_hash,disabled_emit_count,pc2);
+            }
+            else if (!spirv_patch_stereo_vertex(
                 &sd->stereo,
                 e->spv, e->words,
                 &patched, &pc2,
@@ -14249,9 +14338,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 _snprintf(
                     dp,
                     sizeof(dp)-1,
-                    "%s\\%016llx+gs.spv",
+                    "%s\\%016llx%s.spv",
                     dump,
-                    (unsigned long long)spv_hash);
+                    (unsigned long long)spv_hash,
+                    shader_disabled ? "-disabled-gs" : "+gs");
                 FILE *f=fopen(dp,"wb");
                 if (f) {
                     fwrite(patched,4,pc2,f);
@@ -14283,7 +14373,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 st[gs_stage].module = tmp;
                 infos[p].pStages = st;
                 tmp_mod[p] = tmp;
-                STEREO_LOG("PIPE_GS_MODULE p=%u original=%p patched=%p hash=%016llx words=%zu",p,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
+                STEREO_LOG("PIPE_GS_MODULE p=%u disabled=%u original=%p patched=%p hash=%016llx words=%zu",p,shader_disabled,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
                 tst[p] = st;
                 infos[p].renderPass = pipeline_rp;
                 STEREO_LOG(
