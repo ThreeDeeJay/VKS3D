@@ -4709,17 +4709,17 @@ uint32_t var)
     /*
      * Deferred rendering attachments:
      *
-     * set 0 binding 0 = depth/position
-     * set 0 binding 1 = normal
-     * set 0 binding 2 = albedo
-     * set 0 binding 3 = specular
-     * set 0 binding 4 = SSAO/deferred intermediate
+     * set 1 binding 0 = depth/position
+     * set 1 binding 1 = normal
+     * set 1 binding 2 = albedo
+     * set 1 binding 3 = specular
+     * set 1 binding 4 = SSAO/deferred intermediate
      *
      * Existing array textures are material resources, not stereo
      * render targets. Never append ViewIndex to their layer coordinates.
      */
     if (v->storage != SpvStorageClassUniformConstant ||
-        v->set != 0 ||
+        v->set != 1 ||
         v->binding > 4)
     {
         STEREO_LOG(
