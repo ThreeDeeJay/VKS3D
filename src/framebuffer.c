@@ -15,6 +15,32 @@
 #include <string.h>
 #include "stereo_icd.h"
 
+typedef struct StereoDrCommandState {
+    VkCommandBuffer cb;
+    VkBool32 active;
+    uint32_t view_mask;
+    uint32_t layer_count;
+    VkImageView color0;
+    VkImageView depth;
+} StereoDrCommandState;
+static StereoDrCommandState g_dr_command_states[MAX_CB_TRACK];
+static StereoDrCommandState *
+dr_command_state(VkCommandBuffer cb, bool create)
+{
+    StereoDrCommandState *free_state = NULL;
+    for (uint32_t i = 0; i < MAX_CB_TRACK; i++)
+    {
+        if (g_dr_command_states[i].cb == cb)
+            return &g_dr_command_states[i];
+        if (!g_dr_command_states[i].cb && !free_state)
+            free_state = &g_dr_command_states[i];
+    }
+    if (!create || !free_state)
+        return NULL;
+    memset(free_state, 0, sizeof(*free_state));
+    free_state->cb = cb;
+    return free_state;
+}
 StereoDevice* stereo_device_from_command_buffer(VkCommandBuffer cb);
 
 void remember_begin_renderpass(
@@ -1443,6 +1469,15 @@ stereo_CmdBeginRendering(
     //    sd->real.CmdBeginRendering,
     //    modified.viewMask,
     //    modified.layerCount);
+    StereoDrCommandState *dr_state = dr_command_state(commandBuffer, true);
+    if (dr_state)
+    {
+        dr_state->active = VK_TRUE;
+        dr_state->view_mask = modified.viewMask;
+        dr_state->layer_count = modified.layerCount;
+        dr_state->color0 = modified.colorAttachmentCount && modified.pColorAttachments ? modified.pColorAttachments[0].imageView : VK_NULL_HANDLE;
+        dr_state->depth = modified.pDepthAttachment ? modified.pDepthAttachment->imageView : VK_NULL_HANDLE;
+    }
     STEREO_LOG("DR_FORWARD cb=%p original_viewMask=0x%x forwarded_viewMask=0x%x layers=%u",
         (void*)commandBuffer,
         pRenderingInfo->viewMask,
@@ -1482,6 +1517,9 @@ stereo_CmdEndRendering(
     //    "END_RENDERING FORWARD real=%p",
     //    sd->real.CmdEndRendering);
     sd->real.CmdEndRendering(commandBuffer);
+    StereoDrCommandState *dr_state = dr_command_state(commandBuffer, false);
+    if (dr_state)
+        memset(dr_state, 0, sizeof(*dr_state));
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -1913,6 +1951,8 @@ stereo_CmdDrawIndexed(
         }
     }
     STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
+    StereoDrCommandState *dr_state = dr_command_state(commandBuffer, false);
+    STEREO_LOG("DRAW_EXEC_STATE type=INDEXED cb=%p dynamic=%u viewMask=0x%x layers=%u color0=%p depth=%p rp=%p gs_module=%p indexCount=%u instanceCount=%u",(void*)commandBuffer,dr_state?dr_state->active:0,dr_state?dr_state->view_mask:0,dr_state?dr_state->layer_count:0,(void*)(uintptr_t)(dr_state?dr_state->color0:VK_NULL_HANDLE),(void*)(uintptr_t)(dr_state?dr_state->depth:VK_NULL_HANDLE),(void*)rp,(void*)(uintptr_t)(info?info->gs_module:VK_NULL_HANDLE),indexCount,instanceCount);
     sd->real.CmdDrawIndexed(
         commandBuffer,
         indexCount,
