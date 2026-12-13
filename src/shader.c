@@ -13251,6 +13251,36 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 (unsigned long long)stage_hash,
                 sc ? sc->words : 0,
                 gpl_flags);
+            if (inline_smci && inline_smci->pCode && inline_smci->codeSize >= 20 && (inline_smci->codeSize & 3) == 0 && stage_hash)
+            {
+                const char *dump = stereo_getenv("VKS3D_DUMP_SPIRV");
+                const char *suffix =
+                    stage->stage == VK_SHADER_STAGE_VERTEX_BIT ? "-vs.spv" :
+                    stage->stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT ? "-ts.spv" :
+                    stage->stage == VK_SHADER_STAGE_GEOMETRY_BIT ? "-gs.spv" :
+                    stage->stage == VK_SHADER_STAGE_FRAGMENT_BIT ? "-fs.spv" :
+                    stage->stage == VK_SHADER_STAGE_MESH_BIT_EXT ? "-ms.spv" : NULL;
+                if (dump && suffix)
+                {
+                    char path[512];
+                    _snprintf_s(path,sizeof(path),_TRUNCATE,"%s\\%016llx%s",dump,(unsigned long long)stage_hash,suffix);
+                    FILE *fp = fopen(path,"rb");
+                    if (!fp)
+                    {
+                        fp = fopen(path,"wb");
+                        if (fp)
+                        {
+                            fwrite(inline_smci->pCode,1,inline_smci->codeSize,fp);
+                            fclose(fp);
+                            STEREO_LOG("INLINE_STAGE_DUMP p=%u index=%u stage=0x%x path=%s words=%zu hash=%016llx",p,s2,stage->stage,path,sc->words,(unsigned long long)stage_hash);
+                        }
+                    }
+                    else
+                    {
+                        fclose(fp);
+                    }
+                }
+            }
         }
         uint32_t gs_input_count=0;
         uint32_t gs_output_count=0;
