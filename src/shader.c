@@ -14217,14 +14217,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
             uint32_t *patched = NULL;
             size_t pc2 = 0;
-            StereoDebugCtx *dbgG = &dbg_out[p];
-            *dbgG = (StereoDebugCtx){
+            StereoDebugCtx *dbgB = &dbg_out[p];
+            *dbgB = (StereoDebugCtx){
                 p,
                 ci->renderPass,
                 in_mv_rp,
-                (uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT,
+                (uint32_t)VK_SHADER_STAGE_VERTEX_BIT,
                 0,
-                0,
+                9,
                 false,
                 false
             };
