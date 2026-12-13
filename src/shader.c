@@ -4706,23 +4706,6 @@ uint32_t var)
             var);
         return true;
     }
-    for (uint32_t i = 0; i < s->n_img; ++i)
-    {
-        const FsImageInfo *img = &s->images[i];
-        if (img->owner_var != var)
-            continue;
-        STEREO_LOG(
-            "FS_BINDING_PRE_FILTER var=%u set=%u binding=%u image=%u dim=%u arrayed=%u patchable=%u stereo_flag=%u replacement=%u",
-            var,
-            v->set,
-            v->binding,
-            img->id,
-            img->dim,
-            img->arrayed,
-            img->patchable,
-            img->stereo,
-            img->replacement_type);
-    }
     /*
      * Deferred rendering attachments:
      *
@@ -4735,18 +4718,6 @@ uint32_t var)
      * Existing array textures are material resources, not stereo
      * render targets. Never append ViewIndex to their layer coordinates.
      */
-    if (v->storage != SpvStorageClassUniformConstant ||
-        v->set != 0 ||
-        v->binding > 4)
-    {
-        STEREO_LOG(
-            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u reason=descriptor_layout",
-            var,
-            v->set,
-            v->binding,
-            v->storage);
-        return false;
-    }
     bool has_image = false;
     bool stereo = false;
     for (uint32_t i = 0; i < s->n_img; ++i)
@@ -4755,6 +4726,17 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
+        STEREO_LOG(
+            "FS_BINDING_IMAGE_FLAGS var=%u set=%u binding=%u image=%u dim=%u arrayed=%u patchable=%u stereo_flag=%u replacement=%u",
+            var,
+            v->set,
+            v->binding,
+            img->id,
+            img->dim,
+            img->arrayed,
+            img->patchable,
+            img->stereo,
+            img->replacement_type);
         if (img->dim != SpvDim2D)
         {
             STEREO_LOG(
@@ -4765,24 +4747,20 @@ uint32_t var)
                 img->arrayed);
             return false;
         }
-        STEREO_LOG(
-            "FS_BINDING_IMAGE_FLAGS var=%u image=%u arrayed=%u patchable=%u stereo_flag=%u replacement=%u owner=%u",
-            var,
-            img->id,
-            img->arrayed,
-            img->patchable,
-            img->stereo,
-            img->replacement_type,
-            img->owner_var);
         stereo = true;
+    }
+    if (v->storage != SpvStorageClassUniformConstant ||
+        v->set != 0 ||
+        v->binding > 4)
+    {
         STEREO_LOG(
-            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
+            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u has_image=%u",
             var,
-            img->id,
             v->set,
             v->binding,
-            img->arrayed,
-            img->patchable);
+            v->storage,
+            has_image);
+        return false;
     }
     stereo = stereo && has_image;
     STEREO_LOG(
