@@ -13532,7 +13532,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (stereo_skip_shader_patch(spv_hash))
             {
                 STEREO_LOG(
-                    "MESH_PATCH_SKIPPED p=%u hash=%016llx reason=skip_list",
+                    "FS_PATCH_SKIPPED p=%u hash=%016llx reason=skip_list",
                     p,
                     (unsigned long long)spv_hash);
                 continue;
