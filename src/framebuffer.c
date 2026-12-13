@@ -1559,6 +1559,7 @@ stereo_CmdBindPipeline(
     }
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipeline);
+    STEREO_LOG("PIPE_BIND_STAGE_STATE pipe=%p info=%p stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_gs=%u patched_fs=%u", (void*)pipeline, (void*)info, info ? info->stage_count : 0, info ? (void*)info->vs_module : NULL, info ? (void*)info->gs_module : NULL, info ? (void*)info->fs_module : NULL, info ? info->patched_vs : 0, info ? info->patched_gs : 0, info ? info->patched_fs : 0);
     remember_bound_pipeline(
         sd,
         commandBuffer,

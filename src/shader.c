@@ -1169,10 +1169,10 @@ find_pipeline_info(
     StereoDevice *sd,
     VkPipeline pipeline)
 {
-    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
+    for (uint32_t i = sd->pipeline_info_count; i > 0; i--)
     {
-        if (sd->pipeline_info[i].pipeline == pipeline)
-            return &sd->pipeline_info[i];
+        if (sd->pipeline_info[i - 1].pipeline == pipeline)
+            return &sd->pipeline_info[i - 1];
     }
 
     return NULL;
