@@ -256,20 +256,48 @@ stereo_CreateDevice(
     if (pCreateInfo->pEnabledFeatures)
         base_feats = *pCreateInfo->pEnabledFeatures;
     base_feats.tessellationShader = VK_TRUE;
+    VkPhysicalDeviceVulkan11Features mv_supported = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+    };
+    VkPhysicalDeviceFeatures2 mv_supported2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+        .pNext = &mv_supported,
+    };
+    if (sp_si->real.GetPhysicalDeviceFeatures2)
+        sp_si->real.GetPhysicalDeviceFeatures2(real_physdev, &mv_supported2);
+    STEREO_LOG("MV_FEATURE_SUPPORT multiview=%u geometry=%u tessellation=%u",
+        mv_supported.multiview,
+        mv_supported.multiviewGeometryShader,
+        mv_supported.multiviewTessellationShader);
+    multiview_feat.multiview = mv_supported.multiview;
+    multiview_feat.multiviewGeometryShader = mv_supported.multiviewGeometryShader;
+    multiview_feat.multiviewTessellationShader = mv_supported.multiviewTessellationShader;
     bool has_mv_feat = false;
+    bool has_v11_feat = false;
     {
         VkBaseOutStructure *node = (VkBaseOutStructure*)pCreateInfo->pNext;
         while (node) {
             if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES) {
-                ((VkPhysicalDeviceMultiviewFeatures*)node)->multiview = VK_TRUE;
+                VkPhysicalDeviceMultiviewFeatures *mv = (VkPhysicalDeviceMultiviewFeatures*)node;
+                mv->multiview = mv_supported.multiview;
+                mv->multiviewGeometryShader = mv_supported.multiviewGeometryShader;
+                mv->multiviewTessellationShader = mv_supported.multiviewTessellationShader;
                 has_mv_feat = true;
-                break;
+            } else if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) {
+                VkPhysicalDeviceVulkan11Features *mv = (VkPhysicalDeviceVulkan11Features*)node;
+                mv->multiview = mv_supported.multiview;
+                mv->multiviewGeometryShader = mv_supported.multiviewGeometryShader;
+                mv->multiviewTessellationShader = mv_supported.multiviewTessellationShader;
+                has_mv_feat = true;
+                has_v11_feat = true;
             }
             node = node->pNext;
         }
     }
     if (!has_mv_feat)
         multiview_feat.pNext = (void*)pCreateInfo->pNext;
+    STEREO_LOG("MV_FEATURE_REQUEST detected=%u vulkan11=%u supported_multiview=%u supported_geometry=%u supported_tessellation=%u",
+        has_mv_feat,has_v11_feat,mv_supported.multiview,mv_supported.multiviewGeometryShader,mv_supported.multiviewTessellationShader);
     VkDeviceCreateInfo dci = *pCreateInfo;
     if (!has_mv_feat)
         dci.pNext = &multiview_feat;
