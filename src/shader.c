@@ -14887,22 +14887,51 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         info->patched_fs =
                             (tmp_fs_mod[p] != VK_NULL_HANDLE &&
                              st->module == tmp_fs_mod[p]);
-                        /*
-                         * Always probe the fragment shader too.
-                         * VS/TES may already have filled proj info, but FS can carry
-                         * its own projection UBO for SSAO / post-process paths.
-                         */
-                        StereoShaderCache *fs_cache = cache_find(sd, st->module);
-                        if (fs_cache)
+                    }
+                }
+                const VkBaseInStructure *lib_base = (const VkBaseInStructure *)pCI[p].pNext;
+                while (lib_base)
+                {
+                    if (lib_base->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR)
+                    {
+                        const VkPipelineLibraryCreateInfoKHR *linked_ci = (const VkPipelineLibraryCreateInfoKHR *)lib_base;
+                        for (uint32_t lii = 0; lii < linked_ci->libraryCount; lii++)
                         {
-                            uint64_t h = hash_spv(fs_cache->spv, fs_cache->words);
-                            STEREO_LOG(
-                                "FS_PIPE_MODULE module=%p hash=%016llx words=%zu",
-                                (void *)st->module,
-                                (unsigned long long)h,
-                                fs_cache->words);
+                            StereoPipelineInfo *li = find_pipeline_info(sd, linked_ci->pLibraries[lii]);
+                            if (!li)
+                                continue;
+                            if (!info->vs_module && li->vs_module)
+                            {
+                                info->vs_module = li->vs_module;
+                                info->patched_vs = li->patched_vs;
+                                info->vs_hash = li->vs_hash;
+                            }
+                            if (!info->gs_module && li->gs_module)
+                            {
+                                info->gs_module = li->gs_module;
+                                info->patched_gs = li->patched_gs;
+                            }
+                            if (!info->fs_module && li->fs_module)
+                            {
+                                info->fs_module = li->fs_module;
+                                info->patched_fs = li->patched_fs;
+                            }
+                            if (!info->ms_module && li->ms_module)
+                            {
+                                info->ms_module = li->ms_module;
+                                info->patched_ms = li->patched_ms;
+                            }
+                            STEREO_LOG("PIPE_GPL_INHERIT pipe=%p lib=%p vs=%p gs=%p patched_gs=%u fs=%p patched_fs=%u",
+                                (void *)info->pipeline,
+                                (void *)li->pipeline,
+                                (void *)info->gs_module,
+                                info->gs_module,
+                                info->patched_gs,
+                                (void *)info->fs_module,
+                                info->patched_fs);
                         }
                     }
+                    lib_base = lib_base->pNext;
                 }
             }
             STEREO_LOG(
