@@ -10010,8 +10010,6 @@ bool spirv_patch_stereo_fs(
              op == SpvOpImageSampleDrefExplicitLod ||
              op == SpvOpImageSampleProjDrefImplicitLod ||
              op == SpvOpImageSampleProjDrefExplicitLod ||
-             op == SpvOpImageSampleProjImplicitLod ||
-             op == SpvOpImageSampleProjExplicitLod ||
              op == SpvOpImageGather ||
              op == SpvOpImageDrefGather))
         {
