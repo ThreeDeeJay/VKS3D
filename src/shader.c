@@ -2272,6 +2272,28 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             np_far,
             pw);
     }
+    if (m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18 && c->have_view && m->view_var && m->it && c->bt)
+    {
+        uint32_t probe_vi = (*nid)++;
+        uint32_t probe_w = (*nid)++;
+        uint32_t probe_y = (*nid)++;
+        uint32_t probe_dy = (*nid)++;
+        uint32_t probe_y2 = (*nid)++;
+        uint32_t probe_pos = (*nid)++;
+        uint32_t w0[] = { op_(SpvOpConvertSToF, 4), m->ft, probe_vi, lv };
+        sb_push_n(out, w0, 4);
+        uint32_t w1[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_w, final_pos, 3u };
+        sb_push_n(out, w1, 5);
+        uint32_t w2[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_y, final_pos, 1u };
+        sb_push_n(out, w2, 5);
+        uint32_t w3[] = { op_(SpvOpFMul, 5), m->ft, probe_dy, probe_vi, probe_w };
+        sb_push_n(out, w3, 5);
+        uint32_t w4[] = { op_(SpvOpFAdd, 5), m->ft, probe_y2, probe_y, probe_dy };
+        sb_push_n(out, w4, 5);
+        uint32_t w5[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_y2, final_pos, 1u };
+        sb_push_n(out, w5, 6);
+        final_pos = probe_pos;
+    }
     STEREO_LOG(
         "PROJ_WRITE pos_var=%u pptr=%u new_pos=%u x=%u view=%u pivot=1/conv",
         m->pos_var,
