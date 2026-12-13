@@ -4719,6 +4719,7 @@ uint32_t var)
      * render targets. Never append ViewIndex to their layer coordinates.
      */
     if (v->storage != SpvStorageClassUniformConstant ||
+        v->set != 0 ||
         v->binding > 4)
     {
         STEREO_LOG(
