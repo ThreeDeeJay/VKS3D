@@ -5552,7 +5552,8 @@ fs_scan_type_instruction(
                     s->images[img].sampled_type,
                     s->images[img].sampled_type_id,
                     ins[3]);
-                if (s->images[img].sampled_type_id == ins[3])
+                if (s->images[img].sampled_type_id == ins[3] ||
+                    s->images[img].id == ins[3])
                 {
                     s->images[img].pointer_type = ins[1];
                     STEREO_LOG(
@@ -5560,11 +5561,13 @@ fs_scan_type_instruction(
                         "idx=%u "
                         "imageType=%u "
                         "sampledType=%u "
-                        "pointerType=%u",
+                        "pointerType=%u "
+                        "target=%u",
                         img,
                         s->images[img].id,
                         s->images[img].sampled_type,
-                        ins[1]);
+                        ins[1],
+                        ins[3]);
                     STEREO_LOG(
                         "FS_IMAGE_POINTER image=%u sampled=%u pointer=%u",
                         s->images[img].id,
