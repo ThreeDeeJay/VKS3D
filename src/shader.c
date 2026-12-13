@@ -4748,6 +4748,15 @@ uint32_t var)
                 img->arrayed);
             return false;
         }
+        STEREO_LOG(
+            "FS_BINDING_IMAGE_FLAGS var=%u image=%u arrayed=%u patchable=%u stereo_flag=%u replacement=%u owner=%u",
+            var,
+            img->id,
+            img->arrayed,
+            img->patchable,
+            img->stereo,
+            img->replacement_type,
+            img->owner_var);
         stereo = true;
         STEREO_LOG(
             "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
