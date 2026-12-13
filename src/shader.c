@@ -14224,7 +14224,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 in_mv_rp,
                 (uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT,
                 0,
-                9,
+                0,
                 false,
                 false
             };
