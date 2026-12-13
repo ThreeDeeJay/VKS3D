@@ -4706,6 +4706,23 @@ uint32_t var)
             var);
         return true;
     }
+    for (uint32_t i = 0; i < s->n_img; ++i)
+    {
+        const FsImageInfo *img = &s->images[i];
+        if (img->owner_var != var)
+            continue;
+        STEREO_LOG(
+            "FS_BINDING_PRE_FILTER var=%u set=%u binding=%u image=%u dim=%u arrayed=%u patchable=%u stereo_flag=%u replacement=%u",
+            var,
+            v->set,
+            v->binding,
+            img->id,
+            img->dim,
+            img->arrayed,
+            img->patchable,
+            img->stereo,
+            img->replacement_type);
+    }
     /*
      * Deferred rendering attachments:
      *
