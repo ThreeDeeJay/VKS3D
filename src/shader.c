@@ -14682,10 +14682,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             {
                 VkPipeline lib=lib_ci->pLibraries[lii];
                 StereoPipelineInfo *li=find_pipeline_info(sd,lib);
-                STEREO_LOG("PIPE_GPL_MEMBER p=%u index=%u lib=%p known=%u stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_fs=%u vs_hash=%016llx",
+                STEREO_LOG("PIPE_GPL_MEMBER p=%u index=%u lib=%p known=%u stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_gs=%u patched_fs=%u vs_hash=%016llx",
                     p,lii,(void*)lib,li!=NULL,li?li->stage_count:0,
                     li?(void*)li->vs_module:NULL,li?(void*)li->gs_module:NULL,li?(void*)li->fs_module:NULL,
-                    li?li->patched_vs:0,li?li->patched_fs:0,
+                    li?li->patched_vs:0,li?li->patched_gs:0,li?li->patched_fs:0,
                     (unsigned long long)(li?li->vs_hash:0));
             }
         }
@@ -14872,6 +14872,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     if (st->stage == VK_SHADER_STAGE_GEOMETRY_BIT)
                     {
                         info->gs_module = st->module;
+                        info->patched_gs = tmp_mod[p] != VK_NULL_HANDLE && st->module == tmp_mod[p];
                     }
                     if (st->stage == VK_SHADER_STAGE_MESH_BIT_EXT)
                     {

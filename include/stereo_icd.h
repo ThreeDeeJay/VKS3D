@@ -580,6 +580,7 @@ typedef struct StereoPipelineInfo
     VkBool32 patched_rt_raygen;
     VkBool32 patched_vs;
     VkBool32 patched_fs;
+    VkBool32 patched_gs;
     VkBool32 patched_ms;
     /* Classification recorded at pipeline creation */
     VkBool32 is_quad;
