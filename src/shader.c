@@ -4864,7 +4864,9 @@ fs_should_patch_sample(
         descriptor_var,
         set,
         binding);
-    return fs_binding_is_stereo_attachment(s, descriptor_var);
+    bool stereo = fs_binding_is_stereo_attachment(s, descriptor_var);
+    STEREO_LOG("FS_SAMPLE_PATCH_DECISION hash=%016llx descriptor=%u set=%u binding=%u stereo=%u", (unsigned long long)spv_hash, descriptor_var, set, binding, stereo);
+    return stereo;
 }
 
 /*
