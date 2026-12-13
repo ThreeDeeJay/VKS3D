@@ -12905,6 +12905,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     VkShaderModule                   *tmp_fs_mod = calloc(N, sizeof(VkShaderModule));
     VkPipelineShaderStageCreateInfo **tst     = calloc(N, sizeof(void*));
     VkGraphicsPipelineCreateInfo     *infos   = malloc(N * sizeof(*infos));
+    VkPipelineRasterizationStateCreateInfo *disabled_raster = calloc(N, sizeof(*disabled_raster));
+    bool                             *disabled_vs = calloc(N, sizeof(*disabled_vs));
     StereoDebugCtx                   *dbg_out = calloc(N, sizeof(*dbg_out));
     for (uint32_t i = 0; i < N; i++)
     {
@@ -12913,8 +12915,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         dbg_out[i].proj_member_mask     = UINT32_MAX;
         dbg_out[i].proj_var             = UINT32_MAX;
     }
-    if (!tmp_mod||!tmp_fs_mod||!tst||!infos) {
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+    if (!tmp_mod||!tmp_fs_mod||!tst||!infos||!disabled_raster||!disabled_vs) {
+        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     memcpy(infos, pCI, N * sizeof(*infos));
@@ -12976,6 +12978,21 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     fs_hash = hash_spv(hash_sc->spv, hash_sc->words);
                     vsm_fs_role = stereo_classify_vsm_fs(hash_sc->spv, hash_sc->words);
                 }
+            }
+        }
+        if (vs_hash && stereo_shader_is_disabled(vs_hash))
+        {
+            if (ci->pRasterizationState)
+            {
+                disabled_raster[p] = *ci->pRasterizationState;
+                disabled_raster[p].rasterizerDiscardEnable = VK_TRUE;
+                infos[p].pRasterizationState = &disabled_raster[p];
+                disabled_vs[p] = true;
+                STEREO_LOG("SHADER_DISABLED stage=vertex hash=%016llx method=rasterizer_discard gpl=0x%x",(unsigned long long)vs_hash,gpl_flags);
+            }
+            else
+            {
+                STEREO_LOG("SHADER_DISABLE_FAILED stage=vertex hash=%016llx reason=no_rasterization_state",(unsigned long long)vs_hash);
             }
         }
         /* ── Safety: Vulkan 1.3 dynamic rendering pipelines may not use pNext ── */
@@ -14498,6 +14515,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             has_vs &&
             !has_tcs &&
             vs_stage != ~0u &&
+            !disabled_vs[p] &&
             !vs_pure_quad &&
             !(sd->stereo.mono_fullscreen_quad && (vs_quad_fs || vs_matrix_quad)))
         {
@@ -14843,7 +14861,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 sd->real.DestroyShaderModule(sd->real_device,tmp_fs_mod[p],NULL);
             free(tst[p]);
         }
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     for (uint32_t p=0;p<N;p++)
@@ -14875,14 +14893,15 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         }
         STEREO_LOG(
-            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx",
+            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx rasterizer_discard=%u",
             p,
             (res == VK_SUCCESS) ? (void*)pP[p] : NULL,
             res,
             (void*)infos[p].renderPass,
             (void*)pCI[p].renderPass,
             infos[p].stageCount,
-            (unsigned long long)created_gs_hash);
+            (unsigned long long)created_gs_hash,
+            infos[p].pRasterizationState ? (unsigned)infos[p].pRasterizationState->rasterizerDiscardEnable : 0);
         if (res == VK_SUCCESS)
         {
             StereoPipelineInfo *info =
@@ -14997,7 +15016,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         free(tst[p]);
     }
     free(original_vs_hash);
-    free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos);
+    free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
     return res;
 }
 
