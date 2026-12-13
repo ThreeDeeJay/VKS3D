@@ -4750,6 +4750,7 @@ uint32_t var)
         stereo = true;
     }
     if (v->storage != SpvStorageClassUniformConstant ||
+        v->set != 0 ||
         v->binding > 4)
     {
         STEREO_LOG(
