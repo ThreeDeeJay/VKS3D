@@ -12812,7 +12812,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     STEREO_LOG("PIPE_IN_RAW N=%u pCI=%p first=%p renderPass=%p stageCount=%u pNext=%p",
                N,
                (void*)pCI,
-               (N > 0 ? (void*)pCI[0].renderPass : NULL),
+               (N > 0 ? (void*)&pCI[0] : NULL),
                (N > 0 ? (void*)pCI[0].renderPass : NULL),
                (N > 0 ? pCI[0].stageCount : 0),
                (N > 0 ? pCI[0].pNext : NULL));
@@ -12880,6 +12880,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         VkFormat dynamic_stencil = VK_FORMAT_UNDEFINED;
         uint32_t dynamic_color_count = 0;
         uint64_t vs_hash = 0;
+        uint64_t gs_hash = 0;
         uint64_t fs_hash = 0;
         uint32_t vsm_fs_role = 0;
         for (uint32_t hs = 0; hs < ci->stageCount; hs++)
@@ -12890,6 +12891,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             {
                 if (ci->pStages[hs].stage == VK_SHADER_STAGE_VERTEX_BIT)
                     vs_hash = hash_spv(hash_sc->spv, hash_sc->words);
+                else if (ci->pStages[hs].stage == VK_SHADER_STAGE_GEOMETRY_BIT)
+                    gs_hash = hash_spv(hash_sc->spv, hash_sc->words);
                 else if (ci->pStages[hs].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
                 {
                     fs_hash = hash_spv(hash_sc->spv, hash_sc->words);
@@ -12927,7 +12930,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 dynamic_stencil = ri->stencilAttachmentFormat;
                 dynamic_color0 = (ri->colorAttachmentCount > 0 && ri->pColorAttachmentFormats) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
                 STEREO_LOG(
-                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
+                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx gs_hash=%016llx fs_hash=%016llx",
                     p,
                     rw->viewMask,
                     ri->colorAttachmentCount,
@@ -12936,6 +12939,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     ri->stencilAttachmentFormat,
                     gpl_flags,
                     (unsigned long long)vs_hash,
+                    (unsigned long long)gs_hash,
                     (unsigned long long)fs_hash);
                 for (uint32_t ca = 0; ca < ri->colorAttachmentCount; ca++)
                 {
@@ -13154,7 +13158,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 gpl_flags);
         }
         uint32_t gs_input_count=0;
-        uint64_t gs_hash=0;
         uint32_t gs_output_count=0;
         uint32_t gs_input_builtin_count=0;
         uint32_t gs_output_builtin_count=0;
@@ -14771,13 +14774,24 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         "[PIPE AFTER DRIVER] res=%d",
         res);
     for (uint32_t p = 0; p < N; p++) {
+        uint64_t created_gs_hash = 0;
+        for (uint32_t s = 0; s < infos[p].stageCount; s++) {
+            if (infos[p].pStages[s].stage == VK_SHADER_STAGE_GEOMETRY_BIT) {
+                StereoShaderCache hash_tmp;
+                StereoShaderCache *hash_sc = stereo_stage_spv(sd, &infos[p].pStages[s], &hash_tmp);
+                if (hash_sc)
+                    created_gs_hash = hash_spv(hash_sc->spv, hash_sc->words);
+            }
+        }
         STEREO_LOG(
-            "PIPE_CREATED pipe=%p result=%d rp=%p orig_rp=%p stages=%u",
+            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx",
+            p,
             (res == VK_SUCCESS) ? (void*)pP[p] : NULL,
             res,
             (void*)infos[p].renderPass,
             (void*)pCI[p].renderPass,
-            infos[p].stageCount);
+            infos[p].stageCount,
+            (unsigned long long)created_gs_hash);
         if (res == VK_SUCCESS)
         {
             StereoPipelineInfo *info =
