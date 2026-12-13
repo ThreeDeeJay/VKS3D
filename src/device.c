@@ -261,7 +261,10 @@ stereo_CreateDevice(
         VkBaseOutStructure *node = (VkBaseOutStructure*)pCreateInfo->pNext;
         while (node) {
             if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES) {
-                ((VkPhysicalDeviceMultiviewFeatures*)node)->multiview = VK_TRUE;
+                VkPhysicalDeviceMultiviewFeatures *mv = (VkPhysicalDeviceMultiviewFeatures*)node;
+                STEREO_LOG("MV_FEATURES requested multiview=%u geometry=%u tessellation=%u",mv->multiview,mv->multiviewGeometryShader,mv->multiviewTessellationShader);
+                mv->multiview = VK_TRUE;
+                mv->multiviewGeometryShader = VK_TRUE;
                 has_mv_feat = true;
                 break;
             }
