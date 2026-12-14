@@ -282,7 +282,7 @@ stereo_CreateRenderPass(
 
     /* Step 2: classify */
     bool depth_only = is_depth_only_renderpass(pCreateInfo);
-    bool shadow_pass = is_shadow_renderpass(pCreateInfo);
+    bool shadow_pass = sd->stereo.mono_shadow && is_shadow_renderpass(pCreateInfo);
     bool present_pass = false;
     for (uint32_t i = 0; i < pCreateInfo->attachmentCount; i++) {
         if (pCreateInfo->pAttachments[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
