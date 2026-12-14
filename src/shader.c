@@ -1820,6 +1820,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
     uint32_t nx2 = (*nid)++;
     uint32_t np = (*nid)++;
     uint32_t pw = c->force_far_depth ? (*nid)++ : 0;
+    uint32_t clip_w_id = pw;
     uint32_t np_far = c->force_far_depth ? (*nid)++ : 0;
     STEREO_LOG(
         "VIEW_PATH "
@@ -2173,6 +2174,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
     else
     {
         uint32_t pw = (*nid)++;
+        clip_w_id = pw;
         uint32_t convmag = (*nid)++;
         uint32_t tmp = (*nid)++;
         STEREO_LOG(
@@ -2336,7 +2338,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             sel,
             lp,
             px,
-            pw,
+            clip_w_id,
             nx2,
             final_pos,
             c->dyn_ptr_t != 0,
