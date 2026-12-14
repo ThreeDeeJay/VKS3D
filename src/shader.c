@@ -2317,6 +2317,31 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
         1,
         m->proj_found,
         c->dbg ? c->dbg->proj_member_mask : 0);
+    if (m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18)
+    {
+        STEREO_LOG(
+            "GS_EMIT_BODY_TRACE "
+            "view=%u "
+            "is_left=%u "
+            "offset=%u "
+            "original_pos=%u "
+            "original_x=%u "
+            "clip_w=%u "
+            "adjusted_x=%u "
+            "final_pos=%u "
+            "dynamic=%u "
+            "have_view=%u",
+            lv,
+            isl,
+            sel,
+            lp,
+            px,
+            pw,
+            nx2,
+            final_pos,
+            c->dyn_ptr_t != 0,
+            c->have_view);
+    }
     {
         uint32_t w[] = {
             op_(SpvOpStore, 3),
