@@ -2278,29 +2278,26 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
     {
         uint32_t probe_is_left = (*nid)++;
         uint32_t probe_w = (*nid)++;
-        uint32_t probe_y = (*nid)++;
-        uint32_t probe_dy = (*nid)++;
-        uint32_t probe_neg_dy = (*nid)++;
-        uint32_t probe_signed_dy = (*nid)++;
-        uint32_t probe_y2 = (*nid)++;
+        uint32_t probe_neg_w = (*nid)++;
+        uint32_t probe_signed_w = (*nid)++;
         uint32_t probe_pos = (*nid)++;
         uint32_t w0[] = { op_(SpvOpIEqual, 5), c->bt, probe_is_left, lv, c->cz };
         sb_push_n(out, w0, 5);
         uint32_t w1[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_w, final_pos, 3u };
         sb_push_n(out, w1, 5);
-        uint32_t w2[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_y, final_pos, 1u };
-        sb_push_n(out, w2, 5);
-        uint32_t w3[] = { op_(SpvOpCopyObject, 4), m->ft, probe_dy, probe_w };
-        sb_push_n(out, w3, 4);
-        uint32_t w4[] = { op_(SpvOpFNegate, 4), m->ft, probe_neg_dy, probe_dy };
-        sb_push_n(out, w4, 4);
-        uint32_t w5[] = { op_(SpvOpSelect, 6), m->ft, probe_signed_dy, probe_is_left, probe_dy, probe_neg_dy };
-        sb_push_n(out, w5, 6);
-        uint32_t w6[] = { op_(SpvOpFAdd, 5), m->ft, probe_y2, probe_y, probe_signed_dy };
-        sb_push_n(out, w6, 5);
-        uint32_t w7[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_y2, final_pos, 1u };
-        sb_push_n(out, w7, 6);
+        uint32_t w2[] = { op_(SpvOpFNegate, 4), m->ft, probe_neg_w, probe_w };
+        sb_push_n(out, w2, 4);
+        uint32_t w3[] = { op_(SpvOpSelect, 6), m->ft, probe_signed_w, probe_is_left, probe_w, probe_neg_w };
+        sb_push_n(out, w3, 6);
+        uint32_t w4[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_signed_w, final_pos, 1u };
+        sb_push_n(out, w4, 6);
         final_pos = probe_pos;
+        STEREO_LOG(
+            "GS_VIEW_PROBE_IDS view=%u is_left=%u clip_w=%u output_pos=%u",
+            lv,
+            probe_is_left,
+            probe_w,
+            probe_pos);
     }
     STEREO_LOG(
         "PROJ_WRITE pos_var=%u pptr=%u new_pos=%u x=%u view=%u pivot=1/conv",
