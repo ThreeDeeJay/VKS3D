@@ -2288,13 +2288,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
         sb_push_n(out, w0, 5);
         uint32_t w1[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_y, final_pos, 1u };
         sb_push_n(out, w1, 5);
-        uint32_t w2[] = { op_(SpvOpFMul, 5), m->ft, probe_delta, c->gs_diag_shift, probe_w };
-        sb_push_n(out, w2, 5);
-        uint32_t w3[] = { op_(SpvOpFNegate, 4), m->ft, probe_neg_delta, probe_delta };
-        sb_push_n(out, w3, 4);
-        uint32_t w4[] = { op_(SpvOpSelect, 6), m->ft, probe_signed_delta, isl, probe_delta, probe_neg_delta };
-        sb_push_n(out, w4, 6);
-        uint32_t w5[] = { op_(SpvOpFAdd, 5), m->ft, probe_adjusted_y, probe_y, probe_signed_delta };
+        uint32_t w5[] = { op_(SpvOpFAdd, 5), m->ft, probe_adjusted_y, probe_y, c->gs_diag_shift };
         sb_push_n(out, w5, 5);
         uint32_t w6[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_adjusted_y, final_pos, 1u };
         sb_push_n(out, w6, 6);
