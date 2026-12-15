@@ -13003,6 +13003,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     if (!sd->stereo.enabled)
         return sd->real.CreateGraphicsPipelines(sd->real_device,pc,N,pCI,pAlloc,pP);
     VkShaderModule                   *tmp_mod = calloc(N, sizeof(VkShaderModule));
+    VkShaderModule                   *tmp_vs_mod = calloc(N, sizeof(VkShaderModule));
     VkShaderModule                   *tmp_fs_mod = calloc(N, sizeof(VkShaderModule));
     VkPipelineShaderStageCreateInfo **tst     = calloc(N, sizeof(void*));
     VkGraphicsPipelineCreateInfo     *infos   = malloc(N * sizeof(*infos));
@@ -13016,8 +13017,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         dbg_out[i].proj_member_mask     = UINT32_MAX;
         dbg_out[i].proj_var             = UINT32_MAX;
     }
-    if (!tmp_mod||!tmp_fs_mod||!tst||!infos||!disabled_raster||!disabled_vs) {
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
+    if (!tmp_mod||!tmp_vs_mod||!tmp_fs_mod||!tst||!infos||!disabled_raster||!disabled_vs) {
+        free(tmp_mod); free(tmp_vs_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     memcpy(infos, pCI, N * sizeof(*infos));
@@ -14491,10 +14492,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     "SHADER_PATH_FINAL p=%u path=GS patched_gs=1 gs_stage=%u",
                     p,
                     gs_stage);
-                continue;
             }
         /* ── Path A: patch existing TES ──────────────────────────────── */
-        if (has_tes && tes_stage!=~0u) {
+        if (!has_gs && has_tes && tes_stage!=~0u) {
             StereoShaderCache *e=cache_find(sd, ci->pStages[tes_stage].module);
             if (!e) { STEREO_LOG("Pipe %u PathA: TES not cached",p); continue; }
             STEREO_LOG(
@@ -14821,7 +14821,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (stereo_stage_inline_spv(&st[vs_stage]))
             st[vs_stage].pNext = NULL;
             infos[p].pStages = st;
-            tmp_mod[p] = tmp;
+            tmp_vs_mod[p] = tmp;
             tst[p] = st;
             infos[p].renderPass = pipeline_rp;
             STEREO_LOG(
@@ -14953,6 +14953,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 (void *)pst->module,
                 (unsigned)(
                     (pst->module == tmp_mod[p] && tmp_mod[p] != VK_NULL_HANDLE) ||
+                    (pst->module == tmp_vs_mod[p] && tmp_vs_mod[p] != VK_NULL_HANDLE) ||
                     (pst->module == tmp_fs_mod[p] && tmp_fs_mod[p] != VK_NULL_HANDLE)),
                 has_identifier);
         }
@@ -15005,6 +15006,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         {
             if (tmp_mod[p])
                 sd->real.DestroyShaderModule(sd->real_device,tmp_mod[p],NULL);
+            if (tmp_vs_mod[p])
+                sd->real.DestroyShaderModule(sd->real_device,tmp_vs_mod[p],NULL);
             if (tmp_fs_mod[p])
                 sd->real.DestroyShaderModule(sd->real_device,tmp_fs_mod[p],NULL);
             free(tst[p]);
@@ -15098,8 +15101,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     {
                         info->vs_module = st->module;
                         info->patched_vs =
-                            (tmp_mod[p] != VK_NULL_HANDLE &&
-                             st->module == tmp_mod[p]);
+                            (tmp_vs_mod[p] != VK_NULL_HANDLE &&
+                             st->module == tmp_vs_mod[p]);
                         info->vs_hash = original_vs_hash[p];
                     }
                     if (st->stage == VK_SHADER_STAGE_GEOMETRY_BIT)
@@ -15187,6 +15190,12 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             else
                 sd->real.DestroyShaderModule(sd->real_device,tmp_mod[p],NULL);
         }
+        if (tmp_vs_mod[p]) {
+            if (sd->tmp_module_count<MAX_TMP_MODULES)
+                sd->tmp_modules[sd->tmp_module_count++]=tmp_vs_mod[p];
+            else
+                sd->real.DestroyShaderModule(sd->real_device,tmp_vs_mod[p],NULL);
+        }
         if (tmp_fs_mod[p]) {
             if (sd->tmp_module_count<MAX_TMP_MODULES)
                 sd->tmp_modules[sd->tmp_module_count++]=tmp_fs_mod[p];
@@ -15196,7 +15205,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         free(tst[p]);
     }
     free(original_vs_hash);
-    free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
+    free(tmp_mod); free(tmp_vs_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
     return res;
 }
 
