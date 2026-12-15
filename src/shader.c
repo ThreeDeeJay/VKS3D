@@ -13087,7 +13087,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 dynamic_stencil = ri->stencilAttachmentFormat;
                 dynamic_color0 = (ri->colorAttachmentCount > 0 && ri->pColorAttachmentFormats) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
                 STEREO_LOG(
-                    "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx gs_hash=%016llx fs_hash=%016llx",
+                    "PIPE_RENDERING_CAPTURE ci=%p p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx gs_hash=%016llx fs_hash=%016llx",
+                    (void*)pCI,
                     p,
                     rw->viewMask,
                     ri->colorAttachmentCount,
@@ -14444,7 +14445,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 st[gs_stage].module = tmp;
                 infos[p].pStages = st;
                 tmp_mod[p] = tmp;
-                STEREO_LOG("PIPE_GS_MODULE p=%u disabled=%u original=%p patched=%p hash=%016llx words=%zu",p,shader_disabled,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
+                STEREO_LOG("PIPE_GS_MODULE ci=%p p=%u disabled=%u original=%p patched=%p hash=%016llx words=%zu",(void*)pCI,p,shader_disabled,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
                 tst[p] = st;
                 infos[p].renderPass = pipeline_rp;
                 STEREO_LOG(
@@ -14863,8 +14864,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             {
                 VkPipeline lib=lib_ci->pLibraries[lii];
                 StereoPipelineInfo *li=find_pipeline_info(sd,lib);
-                STEREO_LOG("PIPE_GPL_MEMBER p=%u index=%u lib=%p known=%u stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_gs=%u patched_fs=%u vs_hash=%016llx",
-                    p,lii,(void*)lib,li!=NULL,li?li->stage_count:0,
+                STEREO_LOG("PIPE_GPL_MEMBER ci=%p p=%u index=%u lib=%p known=%u stages=%u vs=%p gs=%p fs=%p patched_vs=%u patched_gs=%u patched_fs=%u vs_hash=%016llx",
+                    (void*)pCI,p,lii,(void*)lib,li!=NULL,li?li->stage_count:0,
                     li?(void*)li->vs_module:NULL,li?(void*)li->gs_module:NULL,li?(void*)li->fs_module:NULL,
                     li?li->patched_vs:0,li?li->patched_gs:0,li?li->patched_fs:0,
                     (unsigned long long)(li?li->vs_hash:0));
@@ -15001,7 +15002,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         }
         STEREO_LOG(
-            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx rasterizer_discard=%u",
+            "PIPE_CREATED ci=%p p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx rasterizer_discard=%u",
+            (void*)pCI,
             p,
             (res == VK_SUCCESS) ? (void*)pP[p] : NULL,
             res,
@@ -15113,7 +15115,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                                 info->ms_module = li->ms_module;
                                 info->patched_ms = li->patched_ms;
                             }
-                            STEREO_LOG("PIPE_GPL_INHERIT pipe=%p lib=%p vs=%p gs=%p patched_gs=%u fs=%p patched_fs=%u",
+                            STEREO_LOG("PIPE_GPL_INHERIT ci=%p pipe=%p lib=%p vs=%p gs=%p patched_gs=%u fs=%p patched_fs=%u",
+                                (void*)pCI,
                                 (void *)info->pipeline,
                                 (void *)li->pipeline,
                                 (void *)info->vs_module,
