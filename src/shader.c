@@ -14856,7 +14856,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             STEREO_LOG("PIPE_PNEXT p=%u sType=%u ptr=%p next=%p",
                 p,(unsigned)x->sType,(void *)x,(void *)x->pNext);
         }
-        STEREO_LOG("PIPE_GPL p=%u flags=0x%llx gpl=0x%x libs=%u flags2=%u",(unsigned)p,(unsigned long long)pCI[p].flags,gpl_ci?(unsigned)gpl_ci->flags:0,lib_ci?(unsigned)lib_ci->libraryCount:0,flags2_ci?1:0);
+        STEREO_LOG("PIPE_GPL p=%u flags=0x%llx gpl=0x%x libs=%u flags2_present=%u flags2=0x%llx",(unsigned)p,(unsigned long long)pCI[p].flags,gpl_ci?(unsigned)gpl_ci->flags:0,lib_ci?(unsigned)lib_ci->libraryCount:0,flags2_ci?1:0,(unsigned long long)(flags2_ci?flags2_ci->flags:0));
         if (lib_ci && lib_ci->pLibraries)
         {
             for (uint32_t lii=0;lii<lib_ci->libraryCount;lii++)
