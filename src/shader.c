@@ -1340,7 +1340,6 @@ typedef struct {
     uint32_t cc;
     uint32_t projection_mode;
     uint32_t bg_expand;
-    uint32_t gs_diag_shift;
     float lo_dbg;
     float ro_dbg;
     bool force_far_depth;
@@ -2277,40 +2276,30 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             np_far,
             pw);
     }
-    if (c->gs_diag_shift && m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18 && c->have_view && m->view_var && m->it && c->bt)
+    if (m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18 && c->have_view && m->view_var && m->it && c->bt)
     {
+        uint32_t probe_is_left = (*nid)++;
         uint32_t probe_w = (*nid)++;
-        uint32_t probe_y = (*nid)++;
-        uint32_t probe_delta = (*nid)++;
-        uint32_t probe_neg_delta = (*nid)++;
-        uint32_t probe_signed_delta = (*nid)++;
-        uint32_t probe_adjusted_y = (*nid)++;
+        uint32_t probe_neg_w = (*nid)++;
+        uint32_t probe_signed_w = (*nid)++;
         uint32_t probe_pos = (*nid)++;
-        uint32_t w0[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_w, final_pos, 3u };
+        uint32_t w0[] = { op_(SpvOpIEqual, 5), c->bt, probe_is_left, lv, c->cz };
         sb_push_n(out, w0, 5);
-        uint32_t w1[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_y, final_pos, 1u };
+        uint32_t w1[] = { op_(SpvOpCompositeExtract, 5), m->ft, probe_w, final_pos, 3u };
         sb_push_n(out, w1, 5);
-        uint32_t w2[] = { op_(SpvOpFMul, 5), m->ft, probe_delta, c->gs_diag_shift, probe_w };
-        sb_push_n(out, w2, 5);
-        uint32_t w3[] = { op_(SpvOpFNegate, 4), m->ft, probe_neg_delta, probe_delta };
-        sb_push_n(out, w3, 4);
-        uint32_t w4[] = { op_(SpvOpSelect, 6), m->ft, probe_signed_delta, isl, probe_delta, probe_neg_delta };
+        uint32_t w2[] = { op_(SpvOpFNegate, 4), m->ft, probe_neg_w, probe_w };
+        sb_push_n(out, w2, 4);
+        uint32_t w3[] = { op_(SpvOpSelect, 6), m->ft, probe_signed_w, probe_is_left, probe_w, probe_neg_w };
+        sb_push_n(out, w3, 6);
+        uint32_t w4[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_signed_w, final_pos, 1u };
         sb_push_n(out, w4, 6);
-        uint32_t w5[] = { op_(SpvOpFAdd, 5), m->ft, probe_adjusted_y, probe_y, probe_signed_delta };
-        sb_push_n(out, w5, 5);
-        uint32_t w6[] = { op_(SpvOpCompositeInsert, 6), m->v4t, probe_pos, probe_adjusted_y, final_pos, 1u };
-        sb_push_n(out, w6, 6);
         final_pos = probe_pos;
         STEREO_LOG(
-            "GS_DIAG_SHIFT_IDS view=%u is_left=%u clip_w=%u original_y=%u delta=%u adjusted_y=%u output_pos=%u shift_const=%u",
+            "GS_VIEW_PROBE_IDS view=%u is_left=%u clip_w=%u output_pos=%u",
             lv,
-            isl,
+            probe_is_left,
             probe_w,
-            probe_y,
-            probe_delta,
-            probe_adjusted_y,
-            probe_pos,
-            c->gs_diag_shift);
+            probe_pos);
     }
     STEREO_LOG(
         "PROJ_WRITE pos_var=%u pptr=%u new_pos=%u x=%u view=%u pivot=1/conv",
@@ -3633,21 +3622,6 @@ bool spirv_patch_stereo_vertex(
         m.bt ?
         m.bt :
         (m.bt_type ? m.bt_type : id_new_bt);
-    const char *gs_diag_env = stereo_getenv("VKS3D_GS_DIAG_SHIFT");
-    char *gs_diag_end = NULL;
-    float gs_diag_magnitude = gs_diag_env ? strtof(gs_diag_env, &gs_diag_end) : 0.0f;
-    bool gs_diag_requested = gs_diag_env && gs_diag_end != gs_diag_env && *gs_diag_end == '\0' && gs_diag_magnitude > 0.0f && gs_diag_magnitude <= 0.25f;
-    bool gs_diag_dynamic = dbg && dbg->render_pass == VK_NULL_HANDLE;
-    bool gs_diag_active = gs_diag_requested && gs_diag_dynamic && is_gs && m.geometry_output_vertices == 18 && m.has_emit_vertex && m.pos_var && have_view && m.it && bt;
-    uint32_t id_gs_diag_shift = gs_diag_active ? nid++ : 0;
-    if (gs_diag_env && *gs_diag_env)
-        STEREO_LOG("GS_DIAG_SHIFT_CONFIG requested=%u active=%u dynamic=%u vertices=%u view=%u magnitude=%+.6f",
-            gs_diag_requested,
-            gs_diag_active,
-            gs_diag_dynamic,
-            m.geometry_output_vertices,
-            have_view,
-            gs_diag_magnitude);
     /* Additional SPIR-V declarations inserted before the entry function:
      * - new types
      * - constants
@@ -3795,18 +3769,6 @@ bool spirv_patch_stereo_vertex(
         memcpy(&w[3], &bg_expand, sizeof(bg_expand));
         sb_push_n(&te, w, 4);
     }
-    if (id_gs_diag_shift)
-    {
-        uint32_t w[4] =
-        {
-            op_(SpvOpConstant, 4),
-            m.ft,
-            id_gs_diag_shift,
-            0
-        };
-        memcpy(&w[3], &gs_diag_magnitude, sizeof(gs_diag_magnitude));
-        sb_push_n(&te, w, 4);
-    }
     STEREO_LOG(
         "VS_OFFSETS "
         "hash=%016llx "
@@ -3907,7 +3869,6 @@ bool spirv_patch_stereo_vertex(
         .force_far_depth     = force_far_depth,
         .procedural_sky      = procedural_sky,
         .bg_expand           = id_bg_expand,
-        .gs_diag_shift       = id_gs_diag_shift,
         .lo_dbg              = lo,
         .ro_dbg              = ro,
         .dyn_ptr_t           = dyn_on ? dyn_ptr : 0,
