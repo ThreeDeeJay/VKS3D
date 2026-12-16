@@ -602,6 +602,27 @@ typedef struct StereoPipelineInfo
     uint32_t proj_var;
 } StereoPipelineInfo;
 
+typedef struct StereoCommandBufferTrack {
+    VkCommandBuffer cb;
+    VkPipeline pipeline;
+    uint32_t subpass;
+    VkRenderPass render_pass;
+    VkFramebuffer framebuffer;
+    VkBool32 stencil_test_enable;
+    VkBool32 stencil_test_enable_valid;
+    VkStencilOp stencil_fail_op[2];
+    VkStencilOp stencil_pass_op[2];
+    VkStencilOp stencil_depth_fail_op[2];
+    VkCompareOp stencil_compare_op[2];
+    uint32_t stencil_compare_mask[2];
+    uint32_t stencil_write_mask[2];
+    uint32_t stencil_reference[2];
+    uint32_t stencil_op_valid;
+    uint32_t stencil_compare_mask_valid;
+    uint32_t stencil_write_mask_valid;
+    uint32_t stencil_reference_valid;
+} StereoCommandBufferTrack;
+
 typedef struct StereoDevice {
     /* MUST be first: loader reads *(void**)device for dispatch table. */
     VK_LOADER_DATA         loader_data;
@@ -695,13 +716,7 @@ typedef struct StereoDevice {
     uint32_t pipeline_info_capacity;
     /* -- CommandBuffer -> currently bound graphics pipeline -------- */
 #define MAX_CB_TRACK 4096
-    struct {
-        VkCommandBuffer cb;
-        VkPipeline pipeline;
-        uint32_t subpass;
-        VkRenderPass render_pass;
-        VkFramebuffer framebuffer;
-    } cb_track[MAX_CB_TRACK];
+    StereoCommandBufferTrack cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
     uint32_t upgraded_image_count;

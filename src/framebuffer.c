@@ -482,6 +482,26 @@ find_any_device(void)
     return NULL;
 }
 
+static StereoCommandBufferTrack *
+stereo_cb_track_get(
+    StereoDevice *sd,
+    VkCommandBuffer cb,
+    bool create)
+{
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == cb)
+            return &sd->cb_track[i];
+    }
+    if (!create || sd->cb_track_count >= MAX_CB_TRACK)
+        return NULL;
+    CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
+    uint32_t idx = sd->cb_track_count++;
+    memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
+    sd->cb_track[idx].cb = cb;
+    return &sd->cb_track[idx];
+}
+
 /* ── vkCmdBeginRenderPass ───────────────────────────────────────────────── */
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBeginRenderPass(
@@ -861,6 +881,7 @@ stereo_CmdBeginRenderPass(
         if (!cb_found && sd->cb_track_count < MAX_CB_TRACK)
         {
             uint32_t idx = sd->cb_track_count++;
+            memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
             sd->cb_track[idx].cb = commandBuffer;
             sd->cb_track[idx].render_pass = modified.renderPass;
             sd->cb_track[idx].framebuffer = modified.framebuffer;
@@ -1961,10 +1982,33 @@ stereo_CmdDrawIndexed(
             break;
         }
     }
+    StereoCommandBufferTrack *cb_state = stereo_cb_track_get(sd, commandBuffer, false);
+    STEREO_LOG("DRAW_STENCIL_STATE type=INDEXED cb=%p test=%u test_valid=%u op_valid=0x%x compare_valid=0x%x write_valid=0x%x reference_valid=0x%x front_ops=%u/%u/%u front_compare=%u front_cmp_mask=0x%x front_write_mask=0x%x front_ref=0x%x back_ops=%u/%u/%u back_compare=%u back_cmp_mask=0x%x back_write_mask=0x%x back_ref=0x%x",
+        (void*)commandBuffer,
+        cb_state ? cb_state->stencil_test_enable : 0,
+        cb_state ? cb_state->stencil_test_enable_valid : 0,
+        cb_state ? cb_state->stencil_op_valid : 0,
+        cb_state ? cb_state->stencil_compare_mask_valid : 0,
+        cb_state ? cb_state->stencil_write_mask_valid : 0,
+        cb_state ? cb_state->stencil_reference_valid : 0,
+        cb_state ? cb_state->stencil_fail_op[0] : 0,
+        cb_state ? cb_state->stencil_pass_op[0] : 0,
+        cb_state ? cb_state->stencil_depth_fail_op[0] : 0,
+        cb_state ? cb_state->stencil_compare_op[0] : 0,
+        cb_state ? cb_state->stencil_compare_mask[0] : 0,
+        cb_state ? cb_state->stencil_write_mask[0] : 0,
+        cb_state ? cb_state->stencil_reference[0] : 0,
+        cb_state ? cb_state->stencil_fail_op[1] : 0,
+        cb_state ? cb_state->stencil_pass_op[1] : 0,
+        cb_state ? cb_state->stencil_depth_fail_op[1] : 0,
+        cb_state ? cb_state->stencil_compare_op[1] : 0,
+        cb_state ? cb_state->stencil_compare_mask[1] : 0,
+        cb_state ? cb_state->stencil_write_mask[1] : 0,
+        cb_state ? cb_state->stencil_reference[1] : 0);
     STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
     StereoDrCommandState *dr_state = dr_command_state(commandBuffer, false);
     STEREO_LOG("DRAW_EXEC_STATE type=INDEXED cb=%p pipe=%p dynamic=%u viewMask=0x%x layers=%u color0=%p depth=%p rp=%p stages=%u vs_module=%p patched_vs=%u gs_module=%p patched_gs=%u fs_module=%p patched_fs=%u ms_module=%p patched_ms=%u indexCount=%u instanceCount=%u",(void*)commandBuffer,(void*)pipe,dr_state?dr_state->active:0,dr_state?dr_state->view_mask:0,dr_state?dr_state->layer_count:0,(void*)(uintptr_t)(dr_state?dr_state->color0:VK_NULL_HANDLE),(void*)(uintptr_t)(dr_state?dr_state->depth:VK_NULL_HANDLE),(void*)rp,info?info->stage_count:0,(void*)(uintptr_t)(info?info->vs_module:VK_NULL_HANDLE),info?info->patched_vs:0,(void*)(uintptr_t)(info?info->gs_module:VK_NULL_HANDLE),info?info->patched_gs:0,(void*)(uintptr_t)(info?info->fs_module:VK_NULL_HANDLE),info?info->patched_fs:0,(void*)(uintptr_t)(info?info->ms_module:VK_NULL_HANDLE),info?info->patched_ms:0,indexCount,instanceCount);
-    STEREO_LOG("DRAW_STENCIL_STATE cb=%p enabled=%u enable_valid=%u front_valid=0x%x front_fail=%u front_pass=%u front_depth_fail=%u front_compare=%u front_compare_mask=0x%x front_write_mask=0x%x front_reference=0x%x back_valid=0x%x back_fail=%u back_pass=%u back_depth_fail=%u back_compare=%u back_compare_mask=0x%x back_write_mask=0x%x back_reference=0x%x",
+    STEREO_LOG("DRAW_STENCIL_STATE type=INDEXED cb=%p enabled=%u enable_valid=%u front_valid=0x%x front_fail=%u front_pass=%u front_depth_fail=%u front_compare=%u front_compare_mask=0x%x front_write_mask=0x%x front_reference=0x%x back_valid=0x%x back_fail=%u back_pass=%u back_depth_fail=%u back_compare=%u back_compare_mask=0x%x back_write_mask=0x%x back_reference=0x%x",
         (void*)commandBuffer,
         dr_state?dr_state->stencil_test_enable:0,
         dr_state?dr_state->stencil_enable_valid:0,
@@ -2048,6 +2092,29 @@ stereo_CmdDraw(
             break;
         }
     }
+    StereoCommandBufferTrack *cb_state = stereo_cb_track_get(sd, commandBuffer, false);
+    STEREO_LOG("DRAW_STENCIL_STATE type=DIRECT cb=%p test=%u test_valid=%u op_valid=0x%x compare_valid=0x%x write_valid=0x%x reference_valid=0x%x front_ops=%u/%u/%u front_compare=%u front_cmp_mask=0x%x front_write_mask=0x%x front_ref=0x%x back_ops=%u/%u/%u back_compare=%u back_cmp_mask=0x%x back_write_mask=0x%x back_ref=0x%x",
+        (void*)commandBuffer,
+        cb_state ? cb_state->stencil_test_enable : 0,
+        cb_state ? cb_state->stencil_test_enable_valid : 0,
+        cb_state ? cb_state->stencil_op_valid : 0,
+        cb_state ? cb_state->stencil_compare_mask_valid : 0,
+        cb_state ? cb_state->stencil_write_mask_valid : 0,
+        cb_state ? cb_state->stencil_reference_valid : 0,
+        cb_state ? cb_state->stencil_fail_op[0] : 0,
+        cb_state ? cb_state->stencil_pass_op[0] : 0,
+        cb_state ? cb_state->stencil_depth_fail_op[0] : 0,
+        cb_state ? cb_state->stencil_compare_op[0] : 0,
+        cb_state ? cb_state->stencil_compare_mask[0] : 0,
+        cb_state ? cb_state->stencil_write_mask[0] : 0,
+        cb_state ? cb_state->stencil_reference[0] : 0,
+        cb_state ? cb_state->stencil_fail_op[1] : 0,
+        cb_state ? cb_state->stencil_pass_op[1] : 0,
+        cb_state ? cb_state->stencil_depth_fail_op[1] : 0,
+        cb_state ? cb_state->stencil_compare_op[1] : 0,
+        cb_state ? cb_state->stencil_compare_mask[1] : 0,
+        cb_state ? cb_state->stencil_write_mask[1] : 0,
+        cb_state ? cb_state->stencil_reference[1] : 0);
     STEREO_LOG("DRAW_TRACE type=DIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u vertex_count=%u instance_count=%u first_vertex=%u first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,vertexCount,instanceCount,firstVertex,firstInstance);
     sd->real.CmdDraw(
         commandBuffer,
@@ -2109,12 +2176,16 @@ stereo_CmdDrawIndirect(
         }
     }
     STEREO_LOG("DRAW_TRACE type=INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u buffer=%p view_mask=0x%X has_multiview=%u offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    StereoCommandBufferTrack *cb_state = stereo_cb_track_get(sd, commandBuffer, false);
+    STEREO_LOG("DRAW_STENCIL_TRACKED type=INDIRECT cb=%p test=%u test_valid=%u op_valid=0x%x compare_valid=0x%x write_valid=0x%x reference_valid=0x%x front_ops=%u/%u/%u front_compare=%u front_cmp_mask=0x%x front_write_mask=0x%x front_ref=0x%x back_ops=%u/%u/%u back_compare=%u back_cmp_mask=0x%x back_write_mask=0x%x back_ref=0x%x", commandBuffer, cb_state ? cb_state->stencil_test_enable : 0, cb_state ? cb_state->stencil_test_enable_valid : 0, cb_state ? cb_state->stencil_op_valid : 0, cb_state ? cb_state->stencil_compare_mask_valid : 0, cb_state ? cb_state->stencil_write_mask_valid : 0, cb_state ? cb_state->stencil_reference_valid : 0, cb_state ? cb_state->stencil_fail_op[0] : 0, cb_state ? cb_state->stencil_pass_op[0] : 0, cb_state ? cb_state->stencil_depth_fail_op[0] : 0, cb_state ? cb_state->stencil_compare_op[0] : 0, cb_state ? cb_state->stencil_compare_mask[0] : 0, cb_state ? cb_state->stencil_write_mask[0] : 0, cb_state ? cb_state->stencil_reference[0] : 0, cb_state ? cb_state->stencil_fail_op[1] : 0, cb_state ? cb_state->stencil_pass_op[1] : 0, cb_state ? cb_state->stencil_depth_fail_op[1] : 0, cb_state ? cb_state->stencil_compare_op[1] : 0, cb_state ? cb_state->stencil_compare_mask[1] : 0, cb_state ? cb_state->stencil_write_mask[1] : 0, cb_state ? cb_state->stencil_reference[1] : 0);
+    if (sd->real.CmdDrawIndirect) {
     sd->real.CmdDrawIndirect(
         commandBuffer,
         buffer,
         offset,
         drawCount,
         stride);
+    }
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -2169,12 +2240,16 @@ stereo_CmdDrawIndexedIndirect(
         }
     }
     STEREO_LOG("DRAW_TRACE type=INDEXED_INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    StereoCommandBufferTrack *cb_state = stereo_cb_track_get(sd, commandBuffer, false);
+    STEREO_LOG("DRAW_STENCIL_TRACKED type=INDEXED_INDIRECT cb=%p test=%u test_valid=%u op_valid=0x%x compare_valid=0x%x write_valid=0x%x reference_valid=0x%x front_ops=%u/%u/%u front_compare=%u front_cmp_mask=0x%x front_write_mask=0x%x front_ref=0x%x back_ops=%u/%u/%u back_compare=%u back_cmp_mask=0x%x back_write_mask=0x%x back_ref=0x%x", commandBuffer, cb_state ? cb_state->stencil_test_enable : 0, cb_state ? cb_state->stencil_test_enable_valid : 0, cb_state ? cb_state->stencil_op_valid : 0, cb_state ? cb_state->stencil_compare_mask_valid : 0, cb_state ? cb_state->stencil_write_mask_valid : 0, cb_state ? cb_state->stencil_reference_valid : 0, cb_state ? cb_state->stencil_fail_op[0] : 0, cb_state ? cb_state->stencil_pass_op[0] : 0, cb_state ? cb_state->stencil_depth_fail_op[0] : 0, cb_state ? cb_state->stencil_compare_op[0] : 0, cb_state ? cb_state->stencil_compare_mask[0] : 0, cb_state ? cb_state->stencil_write_mask[0] : 0, cb_state ? cb_state->stencil_reference[0] : 0, cb_state ? cb_state->stencil_fail_op[1] : 0, cb_state ? cb_state->stencil_pass_op[1] : 0, cb_state ? cb_state->stencil_depth_fail_op[1] : 0, cb_state ? cb_state->stencil_compare_op[1] : 0, cb_state ? cb_state->stencil_compare_mask[1] : 0, cb_state ? cb_state->stencil_write_mask[1] : 0, cb_state ? cb_state->stencil_reference[1] : 0);
+    if (sd->real.CmdDrawIndexedIndirect) {
     sd->real.CmdDrawIndexedIndirect(
         commandBuffer,
         buffer,
         offset,
         drawCount,
         stride);
+    }
 }
 
 
@@ -2820,9 +2895,17 @@ stereo_CmdSetStencilTestEnable(
         state->stencil_enable_valid = 1;
     }
     StereoDevice *sd = find_any_device();
-    if (!sd || !sd->real.CmdSetStencilTestEnable)
+    if (!sd)
         return;
+    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
+    if (state)
+    {
+        state->stencil_test_enable = stencilTestEnable;
+        state->stencil_test_enable_valid = VK_TRUE;
+    }
+    if (sd->real.CmdSetStencilTestEnable) {
     sd->real.CmdSetStencilTestEnable(commandBuffer, stencilTestEnable);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetStencilOp(
@@ -2835,25 +2918,32 @@ stereo_CmdSetStencilOp(
 {
     STEREO_LOG("CMD_SET_STENCIL_OP cb=%p faces=0x%x fail=%u pass=%u depth_fail=%u compare=%u",
         (void*)commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp);
-    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    StereoDevice *sd = find_any_device();
+    if (!sd)
+        return;
+    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
     if (state)
     {
-        for (uint32_t i = 0; i < 2; i++)
+        if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
         {
-            if (faceMask & (1u << i))
-            {
-                state->stencil_fail[i] = failOp;
-                state->stencil_pass[i] = passOp;
-                state->stencil_depth_fail[i] = depthFailOp;
-                state->stencil_compare[i] = compareOp;
-                state->stencil_valid[i] |= 1u;
-            }
+            state->stencil_fail_op[0] = failOp;
+            state->stencil_pass_op[0] = passOp;
+            state->stencil_depth_fail_op[0] = depthFailOp;
+            state->stencil_compare_op[0] = compareOp;
+            state->stencil_op_valid |= 1u;
+        }
+        if (faceMask & VK_STENCIL_FACE_BACK_BIT)
+        {
+            state->stencil_fail_op[1] = failOp;
+            state->stencil_pass_op[1] = passOp;
+            state->stencil_depth_fail_op[1] = depthFailOp;
+            state->stencil_compare_op[1] = compareOp;
+            state->stencil_op_valid |= 2u;
         }
     }
-    StereoDevice *sd = find_any_device();
-    if (!sd || !sd->real.CmdSetStencilOp)
-        return;
+    if (sd->real.CmdSetStencilOp) {
     sd->real.CmdSetStencilOp(commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetStencilCompareMask(
@@ -2876,9 +2966,25 @@ stereo_CmdSetStencilCompareMask(
         }
     }
     StereoDevice *sd = find_any_device();
-    if (!sd || !sd->real.CmdSetStencilCompareMask)
+    if (!sd)
         return;
+    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
+    if (state)
+    {
+        if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
+        {
+            state->stencil_compare_mask[0] = compareMask;
+            state->stencil_compare_mask_valid |= 1u;
+        }
+        if (faceMask & VK_STENCIL_FACE_BACK_BIT)
+        {
+            state->stencil_compare_mask[1] = compareMask;
+            state->stencil_compare_mask_valid |= 2u;
+        }
+    }
+    if (sd->real.CmdSetStencilCompareMask) {
     sd->real.CmdSetStencilCompareMask(commandBuffer, faceMask, compareMask);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetStencilWriteMask(
@@ -2901,9 +3007,25 @@ stereo_CmdSetStencilWriteMask(
         }
     }
     StereoDevice *sd = find_any_device();
-    if (!sd || !sd->real.CmdSetStencilWriteMask)
+    if (!sd)
         return;
+    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
+    if (state)
+    {
+        if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
+        {
+            state->stencil_write_mask[0] = writeMask;
+            state->stencil_write_mask_valid |= 1u;
+        }
+        if (faceMask & VK_STENCIL_FACE_BACK_BIT)
+        {
+            state->stencil_write_mask[1] = writeMask;
+            state->stencil_write_mask_valid |= 2u;
+        }
+    }
+    if (sd->real.CmdSetStencilWriteMask) {
     sd->real.CmdSetStencilWriteMask(commandBuffer, faceMask, writeMask);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetStencilReference(
@@ -2926,9 +3048,25 @@ stereo_CmdSetStencilReference(
         }
     }
     StereoDevice *sd = find_any_device();
-    if (!sd || !sd->real.CmdSetStencilReference)
+    if (!sd)
         return;
+    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
+    if (state)
+    {
+        if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
+        {
+            state->stencil_reference[0] = reference;
+            state->stencil_reference_valid |= 1u;
+        }
+        if (faceMask & VK_STENCIL_FACE_BACK_BIT)
+        {
+            state->stencil_reference[1] = reference;
+            state->stencil_reference_valid |= 2u;
+        }
+    }
+    if (sd->real.CmdSetStencilReference) {
     sd->real.CmdSetStencilReference(commandBuffer, faceMask, reference);
+    }
 }
 
 VKAPI_ATTR void VKAPI_CALL
