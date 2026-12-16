@@ -2897,11 +2897,11 @@ stereo_CmdSetStencilTestEnable(
     StereoDevice *sd = find_any_device();
     if (!sd)
         return;
-    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
-    if (state)
+    StereoCommandBufferTrack *track = stereo_cb_track_get(sd, commandBuffer, true);
+    if (track)
     {
-        state->stencil_test_enable = stencilTestEnable;
-        state->stencil_test_enable_valid = VK_TRUE;
+        track->stencil_test_enable = stencilTestEnable;
+        track->stencil_test_enable_valid = VK_TRUE;
     }
     if (sd->real.CmdSetStencilTestEnable) {
     sd->real.CmdSetStencilTestEnable(commandBuffer, stencilTestEnable);
@@ -2968,18 +2968,18 @@ stereo_CmdSetStencilCompareMask(
     StereoDevice *sd = find_any_device();
     if (!sd)
         return;
-    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
-    if (state)
+    StereoCommandBufferTrack *track = stereo_cb_track_get(sd, commandBuffer, true);
+    if (track)
     {
         if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
         {
-            state->stencil_compare_mask[0] = compareMask;
-            state->stencil_compare_mask_valid |= 1u;
+            track->stencil_compare_mask[0] = compareMask;
+            track->stencil_compare_mask_valid |= 1u;
         }
         if (faceMask & VK_STENCIL_FACE_BACK_BIT)
         {
-            state->stencil_compare_mask[1] = compareMask;
-            state->stencil_compare_mask_valid |= 2u;
+            track->stencil_compare_mask[1] = compareMask;
+            track->stencil_compare_mask_valid |= 2u;
         }
     }
     if (sd->real.CmdSetStencilCompareMask) {
@@ -3009,18 +3009,18 @@ stereo_CmdSetStencilWriteMask(
     StereoDevice *sd = find_any_device();
     if (!sd)
         return;
-    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
-    if (state)
+    StereoCommandBufferTrack *track = stereo_cb_track_get(sd, commandBuffer, true);
+    if (track)
     {
         if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
         {
-            state->stencil_write_mask[0] = writeMask;
-            state->stencil_write_mask_valid |= 1u;
+            track->stencil_write_mask[0] = writeMask;
+            track->stencil_write_mask_valid |= 1u;
         }
         if (faceMask & VK_STENCIL_FACE_BACK_BIT)
         {
-            state->stencil_write_mask[1] = writeMask;
-            state->stencil_write_mask_valid |= 2u;
+            track->stencil_write_mask[1] = writeMask;
+            track->stencil_write_mask_valid |= 2u;
         }
     }
     if (sd->real.CmdSetStencilWriteMask) {
@@ -3050,18 +3050,18 @@ stereo_CmdSetStencilReference(
     StereoDevice *sd = find_any_device();
     if (!sd)
         return;
-    StereoCommandBufferTrack *state = stereo_cb_track_get(sd, commandBuffer, true);
-    if (state)
+    StereoCommandBufferTrack *track = stereo_cb_track_get(sd, commandBuffer, true);
+    if (track)
     {
         if (faceMask & VK_STENCIL_FACE_FRONT_BIT)
         {
-            state->stencil_reference[0] = reference;
-            state->stencil_reference_valid |= 1u;
+            track->stencil_reference[0] = reference;
+            track->stencil_reference_valid |= 1u;
         }
         if (faceMask & VK_STENCIL_FACE_BACK_BIT)
         {
-            state->stencil_reference[1] = reference;
-            state->stencil_reference_valid |= 2u;
+            track->stencil_reference[1] = reference;
+            track->stencil_reference_valid |= 2u;
         }
     }
     if (sd->real.CmdSetStencilReference) {
