@@ -3206,6 +3206,46 @@ bool spirv_patch_stereo_mesh(
     return true;
 }
 
+static bool spv_vs_uniform_fma_position_signature(const uint32_t *w,size_t count)
+{
+    uint32_t extinst_count=0;
+    uint32_t fmul_count=0;
+    uint32_t shuffle_count=0;
+    uint32_t shuffle_mask=0;
+    uint32_t shuffle_source=0;
+    uint32_t composite_count=0;
+    uint32_t bitcast_count=0;
+    for(size_t i=5;i<count;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>count)
+            break;
+        if(op==SpvOpExtInst)
+            extinst_count++;
+        else if(op==SpvOpFMul)
+            fmul_count++;
+        else if(op==SpvOpVectorShuffle&&wc>=9)
+        {
+            uint32_t source=w[i+3];
+            uint32_t component=w[i+5];
+            if(source!=w[i+4]||component>3||w[i+6]!=component||w[i+7]!=component||w[i+8]!=component)
+                return false;
+            if(shuffle_source&&shuffle_source!=source)
+                return false;
+            shuffle_source=source;
+            shuffle_mask|=1u<<component;
+            shuffle_count++;
+        }
+        else if(op==SpvOpCompositeConstruct)
+            composite_count++;
+        else if(op==SpvOpBitcast)
+            bitcast_count++;
+        i+=wc;
+    }
+    return extinst_count==3&&fmul_count==1&&shuffle_count==4&&shuffle_mask==0xF&&composite_count==4&&bitcast_count==4;
+}
+
 /* ── Public patcher ──────────────────────────────────────────────────────── */
 bool spirv_patch_stereo_vertex(
     const StereoConfig *cfg,
@@ -3304,6 +3344,12 @@ bool spirv_patch_stereo_vertex(
 
     if(stereo_skip_shader_patch(spv_hash))
     {
+        free_spv_provenance(&m);
+        return false;
+    }
+    if(cfg&&cfg->mono_shadow&&m.exec_model==SpvExecVertex&&m.has_direct_position_write&&m.has_vertex_attr&&m.has_buffer_var&&!m.has_matrix_ops&&!m.has_vector_matrix_ops&&m.dot_count==0&&spv_vs_uniform_fma_position_signature(m.words,m.count))
+    {
+        STEREO_LOG("MONO_SHADOW_VS_SKIP hash=%016llx reason=uniform_fma_position_signature",(unsigned long long)spv_hash);
         free_spv_provenance(&m);
         return false;
     }
@@ -13294,6 +13340,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         uint32_t gs_input_mode=~0u;
         uint32_t gs_output_mode=~0u;
         uint32_t gs_output_vertices=0;
+        bool gs_has_viewindex=false;
+        bool gs_has_emit_vertex=false;
         if(has_gs&&gs_stage!=~0u)
         {
             StereoShaderCache *gs_cache=cache_find(sd,ci->pStages[gs_stage].module);
@@ -13321,6 +13369,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         {
                             spv_scan(&gs);
                             gs_hash=hash_spv(gs.words,gs.count);
+                            gs_has_viewindex=gs.has_viewindex_builtin;
+                            gs_has_emit_vertex=gs.has_emit_vertex;
                             uint32_t gs_entry_id=0;
                             for(uint32_t gi=5;gi<gs.count;)
                             {
@@ -13746,6 +13796,18 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 bool mono_ui_gs_signature=gs_input_count==7&&gs_output_mode==SpvExecutionModeOutputTriangleStrip&&gs_output_vertices==4;
                 bool mono_ui_gs_pipeline_state=ci->pDepthStencilState&&!ci->pDepthStencilState->depthTestEnable&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==7;
                 bool mono_ui_gs_candidate=sd->stereo.mono_ui&&has_gs&&mono_ui_gs_signature&&mono_ui_gs_pipeline_state;
+                bool mono_shadow_gs_signature=has_gs&&gs_has_emit_vertex&&gs_input_mode==SpvExecutionModeInputLinesAdjacency&&gs_output_mode==SpvExecutionModeOutputTriangleStrip&&gs_output_vertices==6&&gs_input_builtin_count==2&&gs_output_builtin_count==2;
+                bool mono_shadow_vs_signature=vm.exec_model==SpvExecVertex&&vm.has_direct_position_write&&vm.has_vertex_attr&&vm.has_buffer_var&&!vm.has_matrix_ops;
+                bool mono_shadow_pipeline_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&ci->pDepthStencilState->depthWriteEnable&&(ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_LESS||ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_LESS_OR_EQUAL)&&ci->pRasterizationState&&ci->pRasterizationState->cullMode==VK_CULL_MODE_FRONT_BIT&&ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0&&!ci->pColorBlendState->pAttachments[0].blendEnable;
+                bool mono_shadow_gs_candidate=sd->stereo.mono_shadow&&mono_shadow_gs_signature&&mono_shadow_vs_signature&&mono_shadow_pipeline_state;
+                if(sd->stereo.mono_shadow)
+                    STEREO_LOG("MONO_SHADOW_GS_GATE candidate=%u gs_hash=%016llx vs_hash=%016llx gs_signature=%u vs_signature=%u pipeline_state=%u viewindex=%u emit=%u input_mode=%u output_mode=%u output_vertices=%u input_builtins=%u output_builtins=%u depth_test=%u depth_write=%u depth_compare=%u cull=%u blend=%d",
+                        mono_shadow_gs_candidate,(unsigned long long)gs_hash,(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_shadow_gs_signature,mono_shadow_vs_signature,mono_shadow_pipeline_state,gs_has_viewindex,gs_has_emit_vertex,gs_input_mode,gs_output_mode,gs_output_vertices,gs_input_builtin_count,gs_output_builtin_count,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:0,ci->pRasterizationState?ci->pRasterizationState->cullMode:0,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1);
+                if(mono_shadow_gs_candidate)
+                {
+                    STEREO_LOG("PIPE_SHADOW_GS_SKIP p=%u gs_hash=%016llx vs_hash=%016llx viewindex=%u reason=geometry_shadow_signature",p,(unsigned long long)gs_hash,(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),gs_has_viewindex);
+                    goto PIPE_DECISION_CONTINUE;
+                }
                 bool mono_ui_always_depth_ui_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable&&ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
                 bool mono_ui_unprojected_vs=spv_vs_unprojected_attr_only(&vm);
                 bool mono_ui_multistream_pipeline=mono_ui_depth_disabled&&mono_ui_alpha_blend&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==2&&ci->pVertexInputState->vertexAttributeDescriptionCount>=16;
