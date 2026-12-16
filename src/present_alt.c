@@ -735,6 +735,35 @@ VkResult compose_present(StereoDevice *sd, StereoSwapchain *sc,
     const uint8_t *right_eye = left_eye + sc->cpu_eye_bytes;
     uint8_t *out = (uint8_t *)sd->comp_composed;
 
+    static uint32_t layer_diag_frames = 0;
+    if (layer_diag_frames < 30 && two_layers) {
+        uint32_t diff_pixels = 0;
+        uint64_t diff_total = 0;
+        uint32_t min_x = w, min_y = h, max_x = 0, max_y = 0;
+        for (uint32_t y = 0; y < h; y++) {
+            for (uint32_t x = 0; x < w; x++) {
+                size_t p = ((size_t)y * w + x) * 4;
+                uint32_t pixel_diff = 0;
+                for (uint32_t c = 0; c < 4; c++) {
+                    uint32_t a = left_eye[p + c];
+                    uint32_t b = right_eye[p + c];
+                    pixel_diff += (a > b) ? (a - b) : (b - a);
+                }
+                if (pixel_diff) {
+                    diff_pixels++;
+                    diff_total += pixel_diff;
+                    if (x < min_x) min_x = x;
+                    if (y < min_y) min_y = y;
+                    if (x > max_x) max_x = x;
+                    if (y > max_y) max_y = y;
+                }
+            }
+        }
+        STEREO_LOG("LAYER_COMPARE frame=%u diff_pixels=%u total_pixels=%llu diff_sum=%llu bounds=%u,%u-%u,%u",
+            layer_diag_frames, diff_pixels, (unsigned long long)((uint64_t)w * h),
+            (unsigned long long)diff_total, min_x, min_y, max_x, max_y);
+        layer_diag_frames++;
+    }
     switch (mode) {
 
     case STEREO_PRESENT_SBS: {
