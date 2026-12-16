@@ -22,6 +22,16 @@ typedef struct StereoDrCommandState {
     uint32_t layer_count;
     VkImageView color0;
     VkImageView depth;
+    VkBool32 stencil_test_enable;
+    VkStencilOp stencil_fail[2];
+    VkStencilOp stencil_pass[2];
+    VkStencilOp stencil_depth_fail[2];
+    VkCompareOp stencil_compare[2];
+    uint32_t stencil_compare_mask[2];
+    uint32_t stencil_write_mask[2];
+    uint32_t stencil_reference[2];
+    uint32_t stencil_valid[2];
+    VkBool32 stencil_enable_valid;
 } StereoDrCommandState;
 static StereoDrCommandState g_dr_command_states[MAX_CB_TRACK];
 static StereoDrCommandState *
@@ -1954,6 +1964,26 @@ stereo_CmdDrawIndexed(
     STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
     StereoDrCommandState *dr_state = dr_command_state(commandBuffer, false);
     STEREO_LOG("DRAW_EXEC_STATE type=INDEXED cb=%p pipe=%p dynamic=%u viewMask=0x%x layers=%u color0=%p depth=%p rp=%p stages=%u vs_module=%p patched_vs=%u gs_module=%p patched_gs=%u fs_module=%p patched_fs=%u ms_module=%p patched_ms=%u indexCount=%u instanceCount=%u",(void*)commandBuffer,(void*)pipe,dr_state?dr_state->active:0,dr_state?dr_state->view_mask:0,dr_state?dr_state->layer_count:0,(void*)(uintptr_t)(dr_state?dr_state->color0:VK_NULL_HANDLE),(void*)(uintptr_t)(dr_state?dr_state->depth:VK_NULL_HANDLE),(void*)rp,info?info->stage_count:0,(void*)(uintptr_t)(info?info->vs_module:VK_NULL_HANDLE),info?info->patched_vs:0,(void*)(uintptr_t)(info?info->gs_module:VK_NULL_HANDLE),info?info->patched_gs:0,(void*)(uintptr_t)(info?info->fs_module:VK_NULL_HANDLE),info?info->patched_fs:0,(void*)(uintptr_t)(info?info->ms_module:VK_NULL_HANDLE),info?info->patched_ms:0,indexCount,instanceCount);
+    STEREO_LOG("DRAW_STENCIL_STATE cb=%p enabled=%u enable_valid=%u front_valid=0x%x front_fail=%u front_pass=%u front_depth_fail=%u front_compare=%u front_compare_mask=0x%x front_write_mask=0x%x front_reference=0x%x back_valid=0x%x back_fail=%u back_pass=%u back_depth_fail=%u back_compare=%u back_compare_mask=0x%x back_write_mask=0x%x back_reference=0x%x",
+        (void*)commandBuffer,
+        dr_state?dr_state->stencil_test_enable:0,
+        dr_state?dr_state->stencil_enable_valid:0,
+        dr_state?dr_state->stencil_valid[0]:0,
+        dr_state?dr_state->stencil_fail[0]:0,
+        dr_state?dr_state->stencil_pass[0]:0,
+        dr_state?dr_state->stencil_depth_fail[0]:0,
+        dr_state?dr_state->stencil_compare[0]:0,
+        dr_state?dr_state->stencil_compare_mask[0]:0,
+        dr_state?dr_state->stencil_write_mask[0]:0,
+        dr_state?dr_state->stencil_reference[0]:0,
+        dr_state?dr_state->stencil_valid[1]:0,
+        dr_state?dr_state->stencil_fail[1]:0,
+        dr_state?dr_state->stencil_pass[1]:0,
+        dr_state?dr_state->stencil_depth_fail[1]:0,
+        dr_state?dr_state->stencil_compare[1]:0,
+        dr_state?dr_state->stencil_compare_mask[1]:0,
+        dr_state?dr_state->stencil_write_mask[1]:0,
+        dr_state?dr_state->stencil_reference[1]:0);
     sd->real.CmdDrawIndexed(
         commandBuffer,
         indexCount,
@@ -2783,6 +2813,12 @@ stereo_CmdSetStencilTestEnable(
     STEREO_LOG("CMD_SET_STENCIL_TEST_ENABLE cb=%p enable=%u",
         (void*)commandBuffer,
         stencilTestEnable);
+    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    if (state)
+    {
+        state->stencil_test_enable = stencilTestEnable;
+        state->stencil_enable_valid = 1;
+    }
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdSetStencilTestEnable)
         return;
@@ -2799,6 +2835,21 @@ stereo_CmdSetStencilOp(
 {
     STEREO_LOG("CMD_SET_STENCIL_OP cb=%p faces=0x%x fail=%u pass=%u depth_fail=%u compare=%u",
         (void*)commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp);
+    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    if (state)
+    {
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            if (faceMask & (1u << i))
+            {
+                state->stencil_fail[i] = failOp;
+                state->stencil_pass[i] = passOp;
+                state->stencil_depth_fail[i] = depthFailOp;
+                state->stencil_compare[i] = compareOp;
+                state->stencil_valid[i] |= 1u;
+            }
+        }
+    }
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdSetStencilOp)
         return;
@@ -2812,6 +2863,18 @@ stereo_CmdSetStencilCompareMask(
 {
     STEREO_LOG("CMD_SET_STENCIL_COMPARE_MASK cb=%p faces=0x%x mask=0x%x",
         (void*)commandBuffer, faceMask, compareMask);
+    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    if (state)
+    {
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            if (faceMask & (1u << i))
+            {
+                state->stencil_compare_mask[i] = compareMask;
+                state->stencil_valid[i] |= 2u;
+            }
+        }
+    }
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdSetStencilCompareMask)
         return;
@@ -2825,6 +2888,18 @@ stereo_CmdSetStencilWriteMask(
 {
     STEREO_LOG("CMD_SET_STENCIL_WRITE_MASK cb=%p faces=0x%x mask=0x%x",
         (void*)commandBuffer, faceMask, writeMask);
+    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    if (state)
+    {
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            if (faceMask & (1u << i))
+            {
+                state->stencil_write_mask[i] = writeMask;
+                state->stencil_valid[i] |= 4u;
+            }
+        }
+    }
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdSetStencilWriteMask)
         return;
@@ -2838,6 +2913,18 @@ stereo_CmdSetStencilReference(
 {
     STEREO_LOG("CMD_SET_STENCIL_REFERENCE cb=%p faces=0x%x reference=0x%x",
         (void*)commandBuffer, faceMask, reference);
+    StereoDrCommandState *state = dr_command_state(commandBuffer, true);
+    if (state)
+    {
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            if (faceMask & (1u << i))
+            {
+                state->stencil_reference[i] = reference;
+                state->stencil_valid[i] |= 8u;
+            }
+        }
+    }
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdSetStencilReference)
         return;
