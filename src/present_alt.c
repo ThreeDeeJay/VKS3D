@@ -714,6 +714,7 @@ VkResult compose_present(StereoDevice *sd, StereoSwapchain *sc,
                          const VkSemaphore *wait_sems,
                          StereoPresentMode mode)
 {
+    STEREO_LOG("COMPOSE_PRESENT_ENTRY comp_ok=%d sc=%p", (int)sd->comp_ok, (void *)sc);
     if (!sd->comp_ok) return VK_ERROR_INITIALIZATION_FAILED;
 
     VkResult res = alt_cpu_readback(sd, sc, queue, wait_sem_count, wait_sems,
