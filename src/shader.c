@@ -12959,6 +12959,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         VkFormat dynamic_depth = VK_FORMAT_UNDEFINED;
         VkFormat dynamic_stencil = VK_FORMAT_UNDEFINED;
         uint32_t dynamic_color_count = 0;
+        bool dynamic_rendering_formats_valid = false;
         uint64_t vs_hash = 0;
         uint64_t gs_hash = 0;
         uint64_t fs_hash = 0;
@@ -13021,9 +13022,12 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 has_dynamic_rendering = true;
                 view_mask = rw->viewMask;
                 dynamic_color_count = ri->colorAttachmentCount;
+                dynamic_rendering_formats_valid =
+                    ri->colorAttachmentCount <= 8 &&
+                    (ri->colorAttachmentCount == 0 || ri->pColorAttachmentFormats != NULL);
                 dynamic_depth = ri->depthAttachmentFormat;
                 dynamic_stencil = ri->stencilAttachmentFormat;
-                dynamic_color0 = (ri->colorAttachmentCount > 0 && ri->pColorAttachmentFormats) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
+                dynamic_color0 = (dynamic_rendering_formats_valid && ri->colorAttachmentCount > 0) ? ri->pColorAttachmentFormats[0] : VK_FORMAT_UNDEFINED;
                 STEREO_LOG(
                     "PIPE_RENDERING_CAPTURE p=%u viewMask=0x%x colors=%u color0=%u depth=%u stencil=%u gpl=0x%x vs_hash=%016llx gs_hash=%016llx fs_hash=%016llx",
                     p,
@@ -13036,7 +13040,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     (unsigned long long)vs_hash,
                     (unsigned long long)gs_hash,
                     (unsigned long long)fs_hash);
-                for (uint32_t ca = 0; ca < ri->colorAttachmentCount; ca++)
+                for (uint32_t ca = 0; dynamic_rendering_formats_valid && ca < ri->colorAttachmentCount; ca++)
                 {
                     STEREO_LOG(
                         "PIPE_RENDERING_COLOR p=%u attachment=%u format=%u gpl=0x%x vs_hash=%016llx fs_hash=%016llx",
@@ -13052,6 +13056,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         }
         bool dynamic_shadow_signature =
             has_dynamic_rendering &&
+            dynamic_rendering_formats_valid &&
             (dynamic_color_count == 0 || dynamic_color0 == VK_FORMAT_R32_SFLOAT) &&
             (dynamic_depth == VK_FORMAT_D16_UNORM ||
              dynamic_depth == VK_FORMAT_X8_D24_UNORM_PACK32 ||
