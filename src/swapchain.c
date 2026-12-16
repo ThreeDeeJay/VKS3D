@@ -1220,12 +1220,14 @@ stereo_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
     hotkeys_poll(sd);
 
     VkResult result = VK_SUCCESS;
+    bool waits_consumed = false;
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
         StereoSwapchain *sc_i = stereo_swapchain_lookup(sd, pPresentInfo->pSwapchains[i]);
         if (!sc_i || !sc_i->stereo_active) continue;
 
-        uint32_t           wcount = (i == 0) ? pPresentInfo->waitSemaphoreCount : 0;
-        const VkSemaphore *wsems  = (i == 0) ? pPresentInfo->pWaitSemaphores    : NULL;
+        uint32_t           wcount = !waits_consumed ? pPresentInfo->waitSemaphoreCount : 0;
+        const VkSemaphore *wsems  = !waits_consumed ? pPresentInfo->pWaitSemaphores : NULL;
+        waits_consumed = true;
 
         sc_i->present_idx = pPresentInfo->pImageIndices
             ? pPresentInfo->pImageIndices[i] % (sc_i->image_count ? sc_i->image_count : 1)
