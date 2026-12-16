@@ -3638,7 +3638,7 @@ bool spirv_patch_stereo_vertex(
     float gs_diag_magnitude = gs_diag_env ? strtof(gs_diag_env, &gs_diag_end) : 0.0f;
     bool gs_diag_requested = gs_diag_env && gs_diag_end != gs_diag_env && *gs_diag_end == '\0' && gs_diag_magnitude > 0.0f && gs_diag_magnitude <= 0.25f;
     bool gs_diag_dynamic = dbg && dbg->render_pass == VK_NULL_HANDLE;
-    bool gs_diag_active = gs_diag_requested && is_gs && m.geometry_output_vertices == 18 && m.has_emit_vertex && m.pos_var && have_view && m.it && bt;
+    bool gs_diag_active = gs_diag_requested && gs_diag_dynamic && is_gs && m.geometry_output_vertices == 18 && m.has_emit_vertex && m.pos_var && have_view && m.it && bt;
     uint32_t id_gs_diag_shift = gs_diag_active ? nid++ : 0;
     if (gs_diag_env && *gs_diag_env)
         STEREO_LOG("GS_DIAG_SHIFT_CONFIG requested=%u active=%u dynamic=%u vertices=%u view=%u magnitude=%+.6f",
