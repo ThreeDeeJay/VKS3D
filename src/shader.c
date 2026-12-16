@@ -2277,22 +2277,6 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             np_far,
             pw);
     }
-    if (m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18 && c->have_view && m->view_var && m->it && c->bt)
-    {
-        uint32_t gs_w = (*nid)++;
-        uint32_t gs_neg_w = (*nid)++;
-        uint32_t gs_signed_w = (*nid)++;
-        uint32_t gs_pos = (*nid)++;
-        uint32_t w0[] = { op_(SpvOpCompositeExtract, 5), m->ft, gs_w, final_pos, 3u };
-        sb_push_n(out, w0, 5);
-        uint32_t w1[] = { op_(SpvOpFNegate, 4), m->ft, gs_neg_w, gs_w };
-        sb_push_n(out, w1, 4);
-        uint32_t w2[] = { op_(SpvOpSelect, 6), m->ft, gs_signed_w, isl, gs_w, gs_neg_w };
-        sb_push_n(out, w2, 6);
-        uint32_t w3[] = { op_(SpvOpCompositeInsert, 6), m->v4t, gs_pos, gs_signed_w, final_pos, 1u };
-        sb_push_n(out, w3, 6);
-        final_pos = gs_pos;
-    }
     if (c->gs_diag_shift && m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18 && c->have_view && m->view_var && m->it && c->bt)
     {
         uint32_t probe_w = (*nid)++;
