@@ -14447,6 +14447,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     (unsigned long long)spv_hash);
                 continue;
             }
+            STEREO_LOG("GS_PATCH_CALL_RESULT hash=%016llx original_words=%zu patched=%u patched_words=%zu patched_hash=%016llx", (unsigned long long)spv_hash,e->words,patched != NULL,pc2,(patched && pc2) ? (unsigned long long)hash_spv(patched,pc2) : 0);
             if (dump) {
                 char dp[512];
                 _snprintf(
@@ -14456,10 +14457,17 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     dump,
                     (unsigned long long)spv_hash,
                     shader_disabled ? "-disabled-gs" : "+gs");
+                dp[sizeof(dp)-1] = '\0';
                 FILE *f=fopen(dp,"wb");
                 if (f) {
+                    size_t written=
                     fwrite(patched,4,pc2,f);
+                    int close_result=
                     fclose(f);
+                    STEREO_LOG("GS_DUMP_RESULT hash=%016llx path=%s words=%zu written=%zu close=%d", (unsigned long long)spv_hash,dp,pc2,written,close_result);
+                }
+                else {
+                    STEREO_LOG("GS_DUMP_OPEN_FAILED hash=%016llx path=%s words=%zu", (unsigned long long)spv_hash,dp,pc2);
                 }
             }
             VkShaderModuleCreateInfo smci={
