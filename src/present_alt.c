@@ -736,6 +736,9 @@ VkResult compose_present(StereoDevice *sd, StereoSwapchain *sc,
     uint8_t *out = (uint8_t *)sd->comp_composed;
 
     static uint32_t layer_diag_frames = 0;
+    STEREO_LOG("LAYER_GATE mv=%d pass=%d shader_mono=%d two_layers=%d",
+        (int)sd->stereo.multiview, (int)sd->multiview_pass_exists,
+        (int)sd->stereo.shader_objects_mono, (int)two_layers);
     if (layer_diag_frames < 30 && two_layers) {
         uint32_t diff_pixels = 0;
         uint64_t diff_total = 0;
