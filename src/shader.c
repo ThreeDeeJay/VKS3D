@@ -1902,6 +1902,8 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             sel,
             cl_,
             cr_);
+        if (m->exec_model == SpvExecGeometry && m->geometry_output_vertices == 18)
+            STEREO_LOG("GS_VIEW_SELECT_DIAG view_id=%u selected=%u", lv, sel);
     }
     else
     {
