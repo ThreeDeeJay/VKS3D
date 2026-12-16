@@ -2776,6 +2776,75 @@ stereo_CmdSetStencilTestEnableEXT(
 }
 
 VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetStencilTestEnable(
+    VkCommandBuffer commandBuffer,
+    VkBool32 stencilTestEnable)
+{
+    STEREO_LOG("CMD_SET_STENCIL_TEST_ENABLE cb=%p enable=%u",
+        (void*)commandBuffer,
+        stencilTestEnable);
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdSetStencilTestEnable)
+        return;
+    sd->real.CmdSetStencilTestEnable(commandBuffer, stencilTestEnable);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetStencilOp(
+    VkCommandBuffer commandBuffer,
+    VkStencilFaceFlags faceMask,
+    VkStencilOp failOp,
+    VkStencilOp passOp,
+    VkStencilOp depthFailOp,
+    VkCompareOp compareOp)
+{
+    STEREO_LOG("CMD_SET_STENCIL_OP cb=%p faces=0x%x fail=%u pass=%u depth_fail=%u compare=%u",
+        (void*)commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp);
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdSetStencilOp)
+        return;
+    sd->real.CmdSetStencilOp(commandBuffer, faceMask, failOp, passOp, depthFailOp, compareOp);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetStencilCompareMask(
+    VkCommandBuffer commandBuffer,
+    VkStencilFaceFlags faceMask,
+    uint32_t compareMask)
+{
+    STEREO_LOG("CMD_SET_STENCIL_COMPARE_MASK cb=%p faces=0x%x mask=0x%x",
+        (void*)commandBuffer, faceMask, compareMask);
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdSetStencilCompareMask)
+        return;
+    sd->real.CmdSetStencilCompareMask(commandBuffer, faceMask, compareMask);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetStencilWriteMask(
+    VkCommandBuffer commandBuffer,
+    VkStencilFaceFlags faceMask,
+    uint32_t writeMask)
+{
+    STEREO_LOG("CMD_SET_STENCIL_WRITE_MASK cb=%p faces=0x%x mask=0x%x",
+        (void*)commandBuffer, faceMask, writeMask);
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdSetStencilWriteMask)
+        return;
+    sd->real.CmdSetStencilWriteMask(commandBuffer, faceMask, writeMask);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetStencilReference(
+    VkCommandBuffer commandBuffer,
+    VkStencilFaceFlags faceMask,
+    uint32_t reference)
+{
+    STEREO_LOG("CMD_SET_STENCIL_REFERENCE cb=%p faces=0x%x reference=0x%x",
+        (void*)commandBuffer, faceMask, reference);
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdSetStencilReference)
+        return;
+    sd->real.CmdSetStencilReference(commandBuffer, faceMask, reference);
+}
+
+VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetPrimitiveRestartEnableEXT(
     VkCommandBuffer commandBuffer,
     VkBool32 primitiveRestartEnable)

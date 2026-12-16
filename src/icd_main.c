@@ -408,6 +408,16 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_DestroyShaderEXT);
     GDPA_WRAP("vkCmdBindShadersEXT",
               stereo_CmdBindShadersEXT);
+    GDPA_WRAP("vkCmdSetStencilTestEnable",
+              stereo_CmdSetStencilTestEnable);
+    GDPA_WRAP("vkCmdSetStencilOp",
+              stereo_CmdSetStencilOp);
+    GDPA_WRAP("vkCmdSetStencilCompareMask",
+              stereo_CmdSetStencilCompareMask);
+    GDPA_WRAP("vkCmdSetStencilWriteMask",
+              stereo_CmdSetStencilWriteMask);
+    GDPA_WRAP("vkCmdSetStencilReference",
+              stereo_CmdSetStencilReference);
     //GDPA_WRAP("vkCmdSetViewport",
     //          stereo_CmdSetViewport);
     //GDPA_WRAP("vkCmdSetScissor",

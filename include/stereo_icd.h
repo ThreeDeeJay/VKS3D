@@ -363,6 +363,8 @@ typedef struct RealDeviceDispatch {
     PFN_vkCmdSetAlphaToCoverageEnableEXT CmdSetAlphaToCoverageEnableEXT;
     PFN_vkCmdSetDepthBiasEnableEXT   CmdSetDepthBiasEnableEXT;
     PFN_vkCmdSetStencilTestEnableEXT CmdSetStencilTestEnableEXT;
+    PFN_vkCmdSetStencilTestEnable CmdSetStencilTestEnable;
+    PFN_vkCmdSetStencilOp CmdSetStencilOp;
     PFN_vkCmdSetPrimitiveRestartEnableEXT CmdSetPrimitiveRestartEnableEXT;
     PFN_vkCmdSetSampleMaskEXT        CmdSetSampleMaskEXT;
     PFN_vkCmdSetColorBlendEnableEXT  CmdSetColorBlendEnableEXT;
@@ -871,6 +873,11 @@ VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetRasterizationSamplesEXT(VkCommandBuf
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetAlphaToCoverageEnableEXT(VkCommandBuffer commandBuffer, VkBool32 alphaToCoverageEnable);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetDepthBiasEnableEXT(VkCommandBuffer commandBuffer, VkBool32 depthBiasEnable);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilTestEnableEXT(VkCommandBuffer commandBuffer, VkBool32 stencilTestEnable);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilTestEnable(VkCommandBuffer commandBuffer, VkBool32 stencilTestEnable);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilOp(VkCommandBuffer commandBuffer, VkStencilFaceFlags faceMask, VkStencilOp failOp, VkStencilOp passOp, VkStencilOp depthFailOp, VkCompareOp compareOp);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilCompareMask(VkCommandBuffer commandBuffer, VkStencilFaceFlags faceMask, uint32_t compareMask);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilWriteMask(VkCommandBuffer commandBuffer, VkStencilFaceFlags faceMask, uint32_t writeMask);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetStencilReference(VkCommandBuffer commandBuffer, VkStencilFaceFlags faceMask, uint32_t reference);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetPrimitiveRestartEnableEXT(VkCommandBuffer commandBuffer, VkBool32 primitiveRestartEnable);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetSampleMaskEXT(VkCommandBuffer commandBuffer, VkSampleCountFlagBits samples, const VkSampleMask *pSampleMask);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetColorBlendEnableEXT(VkCommandBuffer commandBuffer, uint32_t firstAttachment, uint32_t attachmentCount, const VkBool32 *pColorBlendEnables);

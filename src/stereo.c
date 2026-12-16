@@ -850,6 +850,8 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     L(CmdSetAlphaToCoverageEnableEXT);
     L(CmdSetDepthBiasEnableEXT);
     L(CmdSetStencilTestEnableEXT);
+    L(CmdSetStencilTestEnable);
+    L(CmdSetStencilOp);
     L(CmdSetPrimitiveRestartEnableEXT);
     L(CmdSetSampleMaskEXT);
     L(CmdSetColorBlendEnableEXT);
