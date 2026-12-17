@@ -12900,6 +12900,34 @@ stereo_fs_uses_fragcoord_sample(const uint32_t *w, size_t words)
     free(input_var);
     return reads_fragcoord && samples_image;
 }
+
+static bool
+stereo_fs_uses_dref_sample(const uint32_t *w, size_t words)
+{
+    if (!w || words < 5 || w[0] != SPIRV_MAGIC)
+        return false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        switch (op)
+        {
+        case SpvOpImageSampleDrefImplicitLod:
+        case SpvOpImageSampleDrefExplicitLod:
+        case SpvOpImageSampleProjDrefImplicitLod:
+        case SpvOpImageSampleProjDrefExplicitLod:
+        case SpvOpImageDrefGather:
+            return true;
+        default:
+            break;
+        }
+        i += wc;
+    }
+    return false;
+}
+
 /* Stage SPIR-V: cached shader module if known, else the inline
  * VkShaderModuleCreateInfo chained into the stage (DXVK GPL / module-less stages).
  * tmp is caller storage; the returned pointer is valid for the caller's scope. */
@@ -13829,18 +13857,23 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         }
         bool fs_fragcoord_sample = false;
+        bool fs_dref_sample = false;
         StereoShaderCache fs_probe_tmp;
         if (has_fs && fs_stage != ~0u)
         {
             StereoShaderCache *fs_probe =
                 stereo_stage_spv(sd,&ci->pStages[fs_stage],&fs_probe_tmp);
             if (fs_probe)
+            {
                 fs_fragcoord_sample =
                     stereo_fs_uses_fragcoord_sample(fs_probe->spv,fs_probe->words);
+                fs_dref_sample =
+                    stereo_fs_uses_dref_sample(fs_probe->spv,fs_probe->words);
+            }
         }
-        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample);
+        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_dref_sample=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_dref_sample);
         STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((has_vs || fs_fragcoord_sample || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_dref_sample || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
