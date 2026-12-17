@@ -12958,6 +12958,285 @@ stereo_fs_uses_image_sample(const uint32_t *w, size_t words)
     return false;
 }
 
+static bool
+stereo_fs_uses_arrayed_image_sample(const uint32_t *w, size_t words)
+{
+    if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
+        return false;
+    uint32_t bound = w[3];
+    uint32_t *load_type = calloc(bound, sizeof(uint32_t));
+    uint32_t *sampled_image = calloc(bound, sizeof(uint32_t));
+    uint8_t *arrayed_type = calloc(bound, 1);
+    if (!load_type || !sampled_image || !arrayed_type)
+    {
+        free(load_type);
+        free(sampled_image);
+        free(arrayed_type);
+        return false;
+    }
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpTypeImage && wc >= 9 && w[i + 1] < bound && w[i + 5] == 1)
+            arrayed_type[w[i + 1]] = 1;
+        else if (op == SpvOpLoad && wc >= 4 && w[i + 1] < bound && w[i + 2] < bound)
+            load_type[w[i + 2]] = w[i + 1];
+        else if (op == SpvOpSampledImage && wc >= 5 && w[i + 2] < bound)
+            sampled_image[w[i + 2]] = w[i + 3];
+        i += wc;
+    }
+    bool result = false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        bool sampled = false;
+        bool direct_image = false;
+        switch (op)
+        {
+        case SpvOpImageSampleImplicitLod:
+        case SpvOpImageSampleExplicitLod:
+        case SpvOpImageSampleDrefImplicitLod:
+        case SpvOpImageSampleDrefExplicitLod:
+        case SpvOpImageSampleProjImplicitLod:
+        case SpvOpImageSampleProjExplicitLod:
+        case SpvOpImageSampleProjDrefImplicitLod:
+        case SpvOpImageSampleProjDrefExplicitLod:
+        case SpvOpImageGather:
+        case SpvOpImageDrefGather:
+            sampled = true;
+            break;
+        case SpvOpImageFetch:
+        case SpvOpImageRead:
+            direct_image = true;
+            break;
+        default:
+            break;
+        }
+        if (sampled && wc >= 4 && w[i + 3] < bound)
+        {
+            uint32_t image = sampled_image[w[i + 3]];
+            if (image < bound && load_type[image] < bound && arrayed_type[load_type[image]])
+                result = true;
+        }
+        else if (direct_image && wc >= 4 && w[i + 3] < bound)
+        {
+            uint32_t type = load_type[w[i + 3]];
+            if (type < bound && arrayed_type[type])
+                result = true;
+        }
+        if (result)
+            break;
+        i += wc;
+    }
+    free(load_type);
+    free(sampled_image);
+    free(arrayed_type);
+    return result;
+}
+
+static bool
+stereo_vs_uses_transformed_position(const uint32_t *w, size_t words)
+{
+    if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
+        return false;
+    uint32_t bound = w[3];
+    uint32_t *ptr_base = calloc(bound, sizeof(uint32_t));
+    uint8_t *storage = calloc(bound, 1);
+    uint8_t *position = calloc(bound, 1);
+    uint8_t *taint = calloc(bound, 1);
+    uint8_t *derived = calloc(bound, 1);
+    if (!ptr_base || !storage || !position || !taint || !derived)
+    {
+        free(ptr_base);
+        free(storage);
+        free(position);
+        free(taint);
+        free(derived);
+        return false;
+    }
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpVariable && wc >= 4 && w[i + 2] < bound)
+        {
+            storage[w[i + 2]] = w[i + 3];
+            ptr_base[w[i + 2]] = w[i + 2];
+        }
+        else if (op == SpvOpDecorate && wc >= 4 && w[i + 1] < bound && w[i + 2] == SpvDecorationBuiltIn && w[i + 3] == SpvBuiltInPosition)
+            position[w[i + 1]] = 1;
+        else if ((op == SpvOpAccessChain || op == SpvOpInBoundsAccessChain || op == SpvOpPtrAccessChain) && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound)
+            ptr_base[w[i + 2]] = ptr_base[w[i + 3]] ? ptr_base[w[i + 3]] : w[i + 3];
+        i += wc;
+    }
+    uint32_t pos_uniform = 0;
+    uint32_t pos_input = 0;
+    uint32_t pos_const = 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffff;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpLoad && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound)
+        {
+            uint32_t root = ptr_base[w[i + 3]];
+            if (root < bound)
+            {
+                if (storage[root] == SpvStorageClassInput)
+                    taint[w[i + 2]] |= 1;
+                else if (storage[root] == SpvStorageClassUniform || storage[root] == SpvStorageClassPushConstant || storage[root] == SpvStorageClassStorageBuffer)
+                    taint[w[i + 2]] |= 2;
+            }
+        }
+        else if (op == SpvOpStore && wc >= 3 && w[i + 1] < bound && w[i + 2] < bound)
+        {
+            uint32_t root = ptr_base[w[i + 1]];
+            uint32_t value = w[i + 2];
+            if (root < bound && position[root])
+            {
+                uint32_t count = w[i + 1] == root ? 4 : 1;
+                if ((taint[value] & 3) == 3 && derived[value])
+                    pos_uniform += count;
+                else if ((taint[value] & 1) && derived[value])
+                    pos_input += count;
+                else if (!taint[value])
+                    pos_const += count;
+            }
+        }
+        else
+        {
+            uint32_t result_id = 0;
+            uint32_t start = 0;
+            uint32_t end = 0;
+            bool derived_op = false;
+            switch (op)
+            {
+            case SpvOpFunctionCall:
+                if (wc >= 4)
+                {
+                    result_id = w[i + 2];
+                    start = i + 4;
+                    end = i + wc;
+                    derived_op = true;
+                }
+                break;
+            case SpvOpExtInst:
+                if (wc >= 5)
+                {
+                    result_id = w[i + 2];
+                    start = i + 5;
+                    end = i + wc;
+                    derived_op = true;
+                }
+                break;
+            case SpvOpCompositeConstruct:
+                if (wc >= 3)
+                {
+                    result_id = w[i + 2];
+                    start = i + 3;
+                    end = i + wc;
+                }
+                break;
+            case SpvOpCompositeExtract:
+                if (wc >= 4)
+                {
+                    result_id = w[i + 2];
+                    start = i + 3;
+                    end = i + 4;
+                }
+                break;
+            case SpvOpVectorShuffle:
+                if (wc >= 5)
+                {
+                    result_id = w[i + 2];
+                    start = i + 3;
+                    end = i + 5;
+                }
+                break;
+            case SpvOpCopyObject:
+                if (wc >= 4)
+                {
+                    result_id = w[i + 2];
+                    start = i + 3;
+                    end = i + 4;
+                }
+                break;
+            case SpvOpSelect:
+                if (wc >= 6)
+                {
+                    result_id = w[i + 2];
+                    start = i + 3;
+                    end = i + 6;
+                }
+                break;
+            case SpvOpPhi:
+                if (wc >= 5 && w[i + 2] < bound)
+                {
+                    result_id = w[i + 2];
+                    for (size_t j = i + 3; j < i + wc; j += 2)
+                        if (w[j] < bound)
+                        {
+                            taint[result_id] |= taint[w[j]];
+                            derived[result_id] |= derived[w[j]];
+                        }
+                    }
+                    break;
+                case SpvOpFAdd:
+                case SpvOpFSub:
+                case SpvOpFMul:
+                case SpvOpFDiv:
+                case SpvOpFNegate:
+                case SpvOpDot:
+                case SpvOpVectorTimesMatrix:
+                case SpvOpMatrixTimesVector:
+                case SpvOpVectorTimesScalar:
+                case SpvOpMatrixTimesScalar:
+                case SpvOpIAdd:
+                case SpvOpISub:
+                case SpvOpIMul:
+                    if (wc >= 4)
+                    {
+                        result_id = w[i + 2];
+                        start = i + 3;
+                        end = i + wc;
+                        derived_op = true;
+                    }
+                    break;
+                default:
+                    break;
+                }
+                if (result_id && result_id < bound && end > start)
+                {
+                    for (size_t j = start; j < end; j++)
+                        if (w[j] < bound)
+                        {
+                            taint[result_id] |= taint[w[j]];
+                            derived[result_id] |= derived[w[j]];
+                        }
+                        if (derived_op)
+                            derived[result_id] = 1;
+                    }
+                }
+                i += wc;
+            }
+            bool result = pos_uniform >= 3 || (pos_input >= 2 && pos_const >= 2);
+            free(ptr_base);
+            free(storage);
+            free(position);
+            free(taint);
+            free(derived);
+            return result;
+        }
+
 /* Stage SPIR-V: cached shader module if known, else the inline
  * VkShaderModuleCreateInfo chained into the stage (DXVK GPL / module-less stages).
  * tmp is caller storage; the returned pointer is valid for the caller's scope. */
@@ -13891,7 +14170,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         bool fs_fragcoord_sample = false;
         bool fs_dref_sample = false;
         bool fs_image_sample = false;
+        bool fs_arrayed_sample = false;
+        bool vs_position_transform = false;
         StereoShaderCache fs_probe_tmp;
+        StereoShaderCache vs_probe_tmp;
         if (has_fs && fs_stage != ~0u)
         {
             StereoShaderCache *fs_probe =
@@ -13904,11 +14186,21 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     stereo_fs_uses_dref_sample(fs_probe->spv,fs_probe->words);
                 fs_image_sample =
                     stereo_fs_uses_image_sample(fs_probe->spv,fs_probe->words);
+                fs_arrayed_sample =
+                    stereo_fs_uses_arrayed_image_sample(fs_probe->spv,fs_probe->words);
             }
         }
-        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_dref_sample=%u fs_image_sample=%u vs_matrix_ops=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_dref_sample,fs_image_sample,vs_matrix_ops);
+        if (has_vs && vs_stage != ~0u)
+        {
+            StereoShaderCache *vs_probe =
+            stereo_stage_spv(sd,&ci->pStages[vs_stage],&vs_probe_tmp);
+            if (vs_probe)
+                vs_position_transform =
+            stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
+        }
+        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_dref_sample=%u fs_image_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_dref_sample,fs_image_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
         STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_dref_sample || (fs_image_sample && vs_matrix_ops) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_dref_sample || (fs_image_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
