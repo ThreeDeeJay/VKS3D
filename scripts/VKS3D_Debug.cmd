@@ -22,6 +22,10 @@ Set "VKS3D_LOG_REGEX_MATCH="
 ::Examples: VKS3D_LAUNCH_PARAMETERS=-fullscreen --fullscreen --full-screen --width 1920 --height 1080 /width=1920 /height=1080 -mode 1920x1080x144x32 --benchmark --benchmarkframes 1
 Set VKS3D_LAUNCH_PARAMETERS=
 
+::Set comma-separated list of Vertex/Geometry shader hashes to disable/hide/avoid rendering.
+::Useful to identify shaders that remain unpatched.
+Set VKS3D_DISABLE_SHADER=
+
 ::Set comma-separated list of shader hashes to skip.
 ::You can drag and drop a game executable into this script to dump shader patches,
 ::then you can copy the string before the +vs.spv to skip UI shaders so they're at screen depth.
