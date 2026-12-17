@@ -3206,6 +3206,46 @@ bool spirv_patch_stereo_mesh(
     return true;
 }
 
+static bool spv_vs_uniform_fma_position_signature(const uint32_t *w,size_t count)
+{
+    uint32_t extinst_count=0;
+    uint32_t fmul_count=0;
+    uint32_t shuffle_count=0;
+    uint32_t shuffle_mask=0;
+    uint32_t shuffle_source=0;
+    uint32_t composite_count=0;
+    uint32_t bitcast_count=0;
+    for(size_t i=5;i<count;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>count)
+            break;
+        if(op==SpvOpExtInst)
+            extinst_count++;
+        else if(op==SpvOpFMul)
+            fmul_count++;
+        else if(op==SpvOpVectorShuffle&&wc>=9)
+        {
+            uint32_t source=w[i+3];
+            uint32_t component=w[i+5];
+            if(source!=w[i+4]||component>3||w[i+6]!=component||w[i+7]!=component||w[i+8]!=component)
+                return false;
+            if(shuffle_source&&shuffle_source!=source)
+                return false;
+            shuffle_source=source;
+            shuffle_mask|=1u<<component;
+            shuffle_count++;
+        }
+        else if(op==SpvOpCompositeConstruct)
+            composite_count++;
+        else if(op==SpvOpBitcast)
+            bitcast_count++;
+        i+=wc;
+    }
+    return extinst_count==3&&fmul_count==1&&shuffle_count==4&&shuffle_mask==0xF&&composite_count==4&&bitcast_count==4;
+}
+
 /* ── Public patcher ──────────────────────────────────────────────────────── */
 bool spirv_patch_stereo_vertex(
     const StereoConfig *cfg,
@@ -3304,6 +3344,12 @@ bool spirv_patch_stereo_vertex(
 
     if(stereo_skip_shader_patch(spv_hash))
     {
+        free_spv_provenance(&m);
+        return false;
+    }
+    if(cfg&&cfg->mono_shadow&&m.exec_model==SpvExecVertex&&m.has_direct_position_write&&m.has_vertex_attr&&m.has_buffer_var&&!m.has_matrix_ops&&!m.has_vector_matrix_ops&&m.dot_count==0&&spv_vs_uniform_fma_position_signature(m.words,m.count))
+    {
+        STEREO_LOG("MONO_SHADOW_VS_SKIP hash=%016llx reason=uniform_fma_position_signature",(unsigned long long)spv_hash);
         free_spv_provenance(&m);
         return false;
     }
