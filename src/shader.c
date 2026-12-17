@@ -14731,6 +14731,75 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     (unsigned long long)hash_spv(e->spv, e->words));
                 continue;
             }
+            bool mono_shadow_fs_signature=false;
+            StereoShaderCache fs_gate_tmp;
+            if(has_fs&&fs_stage!=~0u)
+            {
+                StereoShaderCache *fg=stereo_stage_spv(sd,&ci->pStages[fs_stage],&fs_gate_tmp);
+                if(fg)
+                {
+                    bool fs_vec3_input=false;
+                    bool fs_direct_sample_store=false;
+                    uint32_t fs_sample_id=0;
+                    uint32_t fs_sample_count=0;
+                    uint32_t fs_float_arithmetic=0;
+                    for(size_t fi=5;fi<fg->words;)
+                    {
+                        uint32_t fw=fg->spv[fi]>>16;
+                        uint32_t fo=fg->spv[fi]&0xffff;
+                        if(!fw||fi+fw>fg->words)break;
+                        if(fo==SpvOpVariable&&fw>=4&&fg->spv[fi+3]==SpvStorageClassInput)
+                        {
+                            uint32_t pointer_id=fg->spv[fi+1];
+                            uint32_t pointee_id=0;
+                            for(size_t pi=5;pi<fg->words;)
+                            {
+                                uint32_t pw=fg->spv[pi]>>16;
+                                uint32_t po=fg->spv[pi]&0xffff;
+                                if(!pw||pi+pw>fg->words)break;
+                                if(po==SpvOpTypePointer&&pw>=4&&fg->spv[pi+1]==pointer_id&&fg->spv[pi+2]==SpvStorageClassInput)
+                                {
+                                    pointee_id=fg->spv[pi+3];
+                                    break;
+                                }
+                                pi+=pw;
+                            }
+                            for(size_t vi=5;vi<fg->words&&pointee_id;)
+                            {
+                                uint32_t vw=fg->spv[vi]>>16;
+                                uint32_t vo=fg->spv[vi]&0xffff;
+                                if(!vw||vi+vw>fg->words)break;
+                                if(vo==SpvOpTypeVector&&vw>=4&&fg->spv[vi+1]==pointee_id&&fg->spv[vi+3]==3)
+                                {
+                                    fs_vec3_input=true;
+                                    break;
+                                }
+                                vi+=vw;
+                            }
+                        }
+                        if(fo==SpvOpImageSampleImplicitLod&&fw>=4)
+                        {
+                            fs_sample_count++;
+                            fs_sample_id=fg->spv[fi+2];
+                        }
+                        if(fo==SpvOpStore&&fw>=3&&fg->spv[fi+2]==fs_sample_id&&fs_sample_id)
+                            fs_direct_sample_store=true;
+                        if(fo==SpvOpFAdd||fo==SpvOpFSub||fo==SpvOpFMul||fo==SpvOpFDiv)
+                            fs_float_arithmetic++;
+                        fi+=fw;
+                    }
+                    mono_shadow_fs_signature=fs_vec3_input&&fs_sample_count==1&&fs_direct_sample_store&&fs_float_arithmetic==0;
+                }
+            }
+            bool mono_shadow_depth_only=has_dynamic_rendering&&dynamic_color_count==0&&dynamic_depth!=VK_FORMAT_UNDEFINED&&ci->pDepthStencilState&&!ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable;
+            bool mono_shadow_texture_candidate=sd->stereo.mono_shadow&&in_mv_rp&&!has_gs&&!has_tes&&!has_tcs&&!has_ms&&mono_shadow_depth_only&&mono_shadow_fs_signature;
+            if(sd->stereo.mono_shadow)
+                STEREO_LOG("MONO_SHADOW_TEXTURE_GATE candidate=%u vs=%016llx fs_signature=%u depth_only=%u color_count=%u depth_format=%u depth_test=%u depth_write=%u",(unsigned)mono_shadow_texture_candidate,(unsigned long long)hash_spv(e->spv,e->words),mono_shadow_fs_signature,mono_shadow_depth_only,dynamic_color_count,dynamic_depth,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0);
+            if(mono_shadow_texture_candidate)
+            {
+                STEREO_LOG("PIPE_SHADOW_TEXTURE_SKIP p=%u vs=%016llx reason=depth_only_sample_passthrough",(unsigned)p,(unsigned long long)hash_spv(e->spv,e->words));
+                continue;
+            }
             if (!spirv_patch_stereo_vertex(
                     &sd->stereo,
                     e->spv, e->words,
