@@ -2460,15 +2460,15 @@ static bool stereo_skip_shader_patch(uint64_t spv_hash)
 {
     static bool skip_list_init;
     static bool skip_all;
-    static char *skip_list;
+    static char skip_list[1024];
     if (!skip_list_init)
     {
         const char *env =
         stereo_getenv("VKS3D_SKIP_SHADER_PATCHES");
         if (env)
         {
-            skip_list = strdup(env);
-            if (skip_list)
+            strncpy(skip_list, env, sizeof(skip_list) - 1);
+            skip_list[sizeof(skip_list) - 1] = '\0';
             skip_all = strchr(skip_list, '*') != NULL;
         }
         skip_list_init = true;
