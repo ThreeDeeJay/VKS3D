@@ -7153,18 +7153,18 @@ fs_prescan(
         bool found = false;
         for (uint32_t v = 0; v < s->n_var; ++v)
         {
+            uint32_t var_image_type =
+                fs_descriptor_image_type(w, c, s->vars[v].type);
             STEREO_LOG(
-                "FS_IMAGE_OWNER_TEST image=%u var=%u varType=%u pointerType=%u descriptorPointerType=%u sampledType=%u",
+                "FS_IMAGE_OWNER_TEST image=%u var=%u varType=%u pointerType=%u descriptorPointerType=%u sampledType=%u resolvedImage=%u",
                 src->id,
                 s->vars[v].id,
                 s->vars[v].type,
                 src->pointer_type,
                 src->descriptor_pointer_type,
-                src->sampled_type_id);
-            if ((src->pointer_type &&
-                s->vars[v].type == src->pointer_type) ||
-                (src->descriptor_pointer_type &&
-                    s->vars[v].type == src->descriptor_pointer_type))
+                src->sampled_type_id,
+                var_image_type);
+            if (var_image_type == src->id)
             {
                 if (s->n_img >= FS_MAX_IMG)
                     break;
