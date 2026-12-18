@@ -12959,6 +12959,60 @@ stereo_fs_uses_image_sample(const uint32_t *w, size_t words)
 }
 
 static bool
+stereo_fs_shadow_receiver_signature(const uint32_t *w,size_t words)
+{
+    if(!w||words<5||w[0]!=SPIRV_MAGIC||!w[3]||w[3]>1048576)
+        return false;
+    uint32_t bound=w[3];
+    uint32_t *sets=malloc(bound*sizeof(uint32_t));
+    uint32_t *bindings=malloc(bound*sizeof(uint32_t));
+    uint32_t *locations=malloc(bound*sizeof(uint32_t));
+    uint32_t *storage=malloc(bound*sizeof(uint32_t));
+    if(!sets||!bindings||!locations||!storage)
+    {
+        free(sets);free(bindings);free(locations);free(storage);
+        return false;
+    }
+    for(uint32_t id=0;id<bound;id++)
+    {
+        sets[id]=bindings[id]=locations[id]=storage[id]=~0u;
+    }
+    for(size_t i=5;i<words;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>words)
+            break;
+        if(op==SpvOpDecorate&&wc>=4&&w[i+1]<bound)
+        {
+            uint32_t id=w[i+1];
+            if(w[i+2]==SpvDecorationDescriptorSet)sets[id]=w[i+3];
+            if(w[i+2]==SpvDecorationBinding)bindings[id]=w[i+3];
+            if(w[i+2]==SpvDecorationLocation)locations[id]=w[i+3];
+        }
+        else if(op==SpvOpVariable&&wc>=4&&w[i+2]<bound)
+            storage[w[i+2]]=w[i+3];
+        i+=wc;
+    }
+    bool input_projected=false;
+    bool input_surface=false;
+    bool output_color=false;
+    bool shadow_image=false;
+    bool object_data=false;
+    for(uint32_t id=0;id<bound;id++)
+    {
+        if(storage[id]==SpvStorageClassInput&&locations[id]==1)input_projected=true;
+        if(storage[id]==SpvStorageClassInput&&locations[id]==2)input_surface=true;
+        if(storage[id]==SpvStorageClassOutput&&locations[id]==0)output_color=true;
+        if(storage[id]==SpvStorageClassUniformConstant&&sets[id]==1&&bindings[id]==0)shadow_image=true;
+        if(storage[id]==SpvStorageClassStorageBuffer&&sets[id]==2&&bindings[id]==0)object_data=true;
+    }
+    bool result=input_projected&&input_surface&&output_color&&shadow_image&&object_data&&stereo_fs_uses_image_sample(w,words);
+    free(sets);free(bindings);free(locations);free(storage);
+    return result;
+}
+
+static bool
 stereo_fs_uses_arrayed_image_sample(const uint32_t *w, size_t words)
 {
     if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
@@ -14145,6 +14199,40 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 if(mono_shadow_gs_candidate)
                 {
                     STEREO_LOG("PIPE_SHADOW_GS_SKIP p=%u gs_hash=%016llx vs_hash=%016llx viewindex=%u reason=geometry_shadow_signature",p,(unsigned long long)gs_hash,(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),gs_has_viewindex);
+                    goto PIPE_DECISION_CONTINUE;
+                }
+                bool mono_shadow_receiver_vs=vm.exec_model==SpvExecVertex&&vm.has_vertex_attr&&vm.has_buffer_var&&vm.has_matrix_ops&&vm.has_v2_position_input&&vm.pos_is_block&&vm.location0_count==4&&vm.screen_value_count==2&&!vm.screen_has_zw_use&&vm.dot_count==2&&!vm.has_emit_vertex;
+                bool mono_shadow_receiver_fs=false;
+                StereoShaderCache mono_shadow_receiver_fs_tmp;
+                if(has_fs&&fs_stage!=~0u)
+                {
+                    StereoShaderCache *mfs=stereo_stage_spv(sd,&ci->pStages[fs_stage],&mono_shadow_receiver_fs_tmp);
+                    if(mfs)
+                        mono_shadow_receiver_fs=stereo_fs_shadow_receiver_signature(mfs->spv,mfs->words);
+                }
+                bool mono_shadow_receiver_attrs=false;
+                if(ci->pVertexInputState&&ci->pVertexInputState->pVertexAttributeDescriptions&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==4)
+                {
+                    static const uint32_t expected_offsets[4]={0,12,44,52};
+                    uint32_t attr_mask=0;
+                    for(uint32_t a=0;a<4;a++)
+                    {
+                        const VkVertexInputAttributeDescription *ad=&ci->pVertexInputState->pVertexAttributeDescriptions[a];
+                        if(ad->location<4&&ad->binding==0&&ad->offset==expected_offsets[ad->location])
+                            attr_mask|=1u<<ad->location;
+                    }
+                    mono_shadow_receiver_attrs=attr_mask==0xf;
+                }
+                bool mono_shadow_receiver_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&ci->pDepthStencilState->depthWriteEnable&&(ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_LESS||ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_LESS_OR_EQUAL)&&ci->pRasterizationState&&ci->pRasterizationState->cullMode==VK_CULL_MODE_NONE&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount==1&&!ci->pColorBlendState->pAttachments[0].blendEnable&&ci->pColorBlendState->pAttachments[0].colorWriteMask==VK_COLOR_COMPONENT_R_BIT;
+                bool mono_shadow_receiver_candidate=sd->stereo.mono_shadow&&in_mv_rp&&!has_gs&&!has_tes&&!has_tcs&&!has_ms&&mono_shadow_receiver_vs&&mono_shadow_receiver_fs&&mono_shadow_receiver_attrs&&mono_shadow_receiver_state;
+                if(sd->stereo.mono_shadow)
+                    STEREO_LOG("MONO_SHADOW_RECEIVER_GATE candidate=%u vs=%u fs=%u attrs=%u state=%u view_mask=0x%x matrix=%u buffer=%u vertex_attr=%u v2pos=%u loc0=%u screen=%u zw=%u dots=%u",
+                        mono_shadow_receiver_candidate,mono_shadow_receiver_vs,mono_shadow_receiver_fs,mono_shadow_receiver_attrs,mono_shadow_receiver_state,view_mask,vm.has_matrix_ops,vm.has_buffer_var,vm.has_vertex_attr,vm.has_v2_position_input,vm.location0_count,vm.screen_value_count,vm.screen_has_zw_use,vm.dot_count);
+                if(mono_shadow_receiver_candidate)
+                {
+                    STEREO_LOG("PIPE_SHADOW_RECEIVER_SKIP p=%u vs_hash=%016llx fs_hash=%016llx reason=skinned_shadow_receiver_signature",
+                        p,(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)hash_spv(mono_shadow_receiver_fs_tmp.spv,mono_shadow_receiver_fs_tmp.words));
+                    free_spv_provenance(&vm);
                     goto PIPE_DECISION_CONTINUE;
                 }
                 bool mono_ui_always_depth_ui_state=ci->pDepthStencilState&&ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable&&ci->pDepthStencilState->depthCompareOp==VK_COMPARE_OP_ALWAYS&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
