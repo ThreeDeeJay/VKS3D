@@ -7254,6 +7254,51 @@ fs_prescan(
     STEREO_LOG(
         "FS_PRESCAN_EXIT");
 }
+
+static bool
+stereo_fs_uses_stereo_dref_sample(
+    const uint32_t *w,
+    size_t words)
+{
+    if (!w || words < 5 || w[0] != SPIRV_MAGIC)
+        return false;
+    FsScan s;
+    fs_prescan(&s, w, words);
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t wc = w[i] >> 16;
+        uint32_t op = w[i] & 0xffffu;
+        if (!wc || i + wc > words)
+            break;
+        if (wc >= 5 &&
+            (op == SpvOpImageSampleDrefImplicitLod ||
+             op == SpvOpImageSampleDrefExplicitLod ||
+             op == SpvOpImageSampleProjDrefImplicitLod ||
+             op == SpvOpImageSampleProjDrefExplicitLod ||
+             op == SpvOpImageDrefGather))
+        {
+            int load = fs_find_load(&s, w[i + 3]);
+            uint32_t descriptor_var =
+                (load >= 0) ? s.loads[load].owner_var : 0;
+            bool stereo = descriptor_var &&
+                fs_binding_is_stereo_attachment(&s, descriptor_var);
+            int vi = fs_var_index(&s, descriptor_var);
+            STEREO_LOG(
+                "FS_DREF_CLASSIFY opcode=%u sampledImage=%u descriptor=%u set=%u binding=%u stereo=%u",
+                op,
+                w[i + 3],
+                descriptor_var,
+                vi >= 0 ? s.vars[vi].set : 0xffffffffu,
+                vi >= 0 ? s.vars[vi].binding : 0xffffffffu,
+                stereo);
+            if (stereo)
+                return true;
+        }
+        i += wc;
+    }
+    return false;
+}
+
 /*
  * fs_prescan_module()
  *
@@ -14258,7 +14303,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         }
         bool fs_fragcoord_sample = false;
-        bool fs_dref_sample = false;
+        bool fs_stereo_dref_sample = false;
         bool fs_image_sample = false;
         bool fs_arrayed_sample = false;
         bool vs_position_transform = false;
@@ -14272,8 +14317,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             {
                 fs_fragcoord_sample =
                     stereo_fs_uses_fragcoord_sample(fs_probe->spv,fs_probe->words);
-                fs_dref_sample =
-                    stereo_fs_uses_dref_sample(fs_probe->spv,fs_probe->words);
+                fs_stereo_dref_sample =
+                    stereo_fs_uses_stereo_dref_sample(fs_probe->spv,fs_probe->words);
                 fs_image_sample =
                     stereo_fs_uses_image_sample(fs_probe->spv,fs_probe->words);
                 fs_arrayed_sample =
@@ -14288,9 +14333,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 vs_position_transform =
             stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
         }
-        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_dref_sample=%u fs_image_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_dref_sample,fs_image_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
-        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_dref_sample || (fs_image_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
+        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module) ? cache_find(sd,ci->pStages[fs_stage].module)->words : 0) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
+        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
