@@ -13005,137 +13005,6 @@ stereo_fs_uses_image_sample(const uint32_t *w, size_t words)
 }
 
 static bool
-stereo_fs_uses_v2_input_sample_coord(const uint32_t *w, size_t words)
-{
-    if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
-        return false;
-    uint32_t bound = w[3];
-    uint8_t *vec2_type = calloc(bound, 1);
-    uint8_t *input_var = calloc(bound, 1);
-    uint8_t *coord_v2_input = calloc(bound, 1);
-    uint32_t *ptr_root = calloc(bound, sizeof(uint32_t));
-    if (!vec2_type || !input_var || !coord_v2_input || !ptr_root)
-    {
-        free(vec2_type);
-        free(input_var);
-        free(coord_v2_input);
-        free(ptr_root);
-        return false;
-    }
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t wc = w[i] >> 16;
-        uint32_t op = w[i] & 0xffff;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpTypeVector && wc >= 4 && w[i + 1] < bound && w[i + 3] == 2)
-            vec2_type[w[i + 1]] = 1;
-        else if (op == SpvOpVariable && wc >= 4 && w[i + 2] < bound)
-        {
-            ptr_root[w[i + 2]] = w[i + 2];
-            input_var[w[i + 2]] = (w[i + 3] == SpvStorageClassInput);
-        }
-        i += wc;
-    }
-    bool result = false;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t wc = w[i] >> 16;
-        uint32_t op = w[i] & 0xffff;
-        if (!wc || i + wc > words)
-            break;
-        switch (op)
-        {
-        case SpvOpImageSampleImplicitLod:
-        case SpvOpImageSampleExplicitLod:
-        case SpvOpImageSampleDrefImplicitLod:
-        case SpvOpImageSampleDrefExplicitLod:
-        case SpvOpImageSampleProjImplicitLod:
-        case SpvOpImageSampleProjExplicitLod:
-        case SpvOpImageSampleProjDrefImplicitLod:
-        case SpvOpImageSampleProjDrefExplicitLod:
-            if (wc >= 5 && w[i + 4] < bound && coord_v2_input[w[i + 4]])
-            {
-                result = true;
-                break;
-            }
-            break;
-        default:
-            break;
-        }
-        if (result)
-            break;
-        if ((op == SpvOpAccessChain || op == SpvOpInBoundsAccessChain || op == SpvOpPtrAccessChain) && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound)
-            ptr_root[w[i + 2]] = ptr_root[w[i + 3]];
-        else if (op == SpvOpCopyObject && wc >= 4 && w[i + 2] < bound && w[i + 3] < bound)
-            ptr_root[w[i + 2]] = ptr_root[w[i + 3]];
-        if (op == SpvOpLoad && wc >= 4 && w[i + 1] < bound && w[i + 2] < bound && w[i + 3] < bound)
-        {
-            uint32_t root = ptr_root[w[i + 3]];
-            if (vec2_type[w[i + 1]] && root < bound && input_var[root])
-                coord_v2_input[w[i + 2]] = 1;
-        }
-        else if (wc >= 4 && w[i + 1] < bound && w[i + 2] < bound && vec2_type[w[i + 1]])
-        {
-            uint32_t first = 0;
-            uint32_t last = 0;
-            switch (op)
-            {
-            case SpvOpCopyObject:
-            case SpvOpFNegate:
-            case SpvOpCompositeExtract:
-            case SpvOpBitcast:
-            case SpvOpFConvert:
-                if (wc >= 4) { first = i + 3; last = i + 4; }
-                break;
-            case SpvOpVectorShuffle:
-                if (wc >= 5) { first = i + 3; last = i + 5; }
-                break;
-            case SpvOpCompositeConstruct:
-                if (wc >= 4) { first = i + 3; last = i + wc; }
-                break;
-            case SpvOpCompositeInsert:
-                if (wc >= 5) { first = i + 3; last = i + 5; }
-                break;
-            case SpvOpSelect:
-                if (wc >= 6) { first = i + 4; last = i + 6; }
-                break;
-            case SpvOpPhi:
-                if (wc >= 5)
-                {
-                    for (uint32_t k = i + 3; k < i + wc; k += 2)
-                        if (w[k] < bound && coord_v2_input[w[k]])
-                            coord_v2_input[w[i + 2]] = 1;
-                }
-                break;
-            case SpvOpFAdd:
-            case SpvOpFSub:
-            case SpvOpFMul:
-            case SpvOpFDiv:
-            case SpvOpVectorTimesScalar:
-            case SpvOpVectorTimesMatrix:
-                if (wc >= 5) { first = i + 3; last = i + wc; }
-                break;
-            case SpvOpExtInst:
-                if (wc >= 5) { first = i + 5; last = i + wc; }
-                break;
-            default:
-                break;
-            }
-            for (uint32_t k = first; k < last; ++k)
-                if (w[k] < bound && coord_v2_input[w[k]])
-                    coord_v2_input[w[i + 2]] = 1;
-        }
-        i += wc;
-    }
-    free(vec2_type);
-    free(input_var);
-    free(coord_v2_input);
-    free(ptr_root);
-    return result;
-}
-
-static bool
 stereo_fs_shadow_receiver_signature(const uint32_t *w,size_t words)
 {
     if(!w||words<5||w[0]!=SPIRV_MAGIC||!w[3]||w[3]>1048576)
@@ -14435,7 +14304,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         bool fs_fragcoord_sample = false;
         bool fs_stereo_dref_sample = false;
         bool fs_image_sample = false;
-        bool fs_v2_input_sample = false;
         bool fs_arrayed_sample = false;
         bool vs_position_transform = false;
         StereoShaderCache fs_probe_tmp;
@@ -14452,8 +14320,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     stereo_fs_uses_stereo_dref_sample(fs_probe->spv,fs_probe->words);
                 fs_image_sample =
                     stereo_fs_uses_image_sample(fs_probe->spv,fs_probe->words);
-                fs_v2_input_sample =
-                    stereo_fs_uses_v2_input_sample_coord(fs_probe->spv,fs_probe->words);
                 fs_arrayed_sample =
                     stereo_fs_uses_arrayed_image_sample(fs_probe->spv,fs_probe->words);
             }
@@ -14466,9 +14332,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 vs_position_transform =
             stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
         }
-        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_v2_input_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_v2_input_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
+        STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
         STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module) ? cache_find(sd,ci->pStages[fs_stage].module)->words : 0) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
-        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && fs_v2_input_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
+        if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
             !has_tes &&
