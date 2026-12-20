@@ -416,7 +416,11 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
     if (!strcmp(pName, "vkGetDescriptorEXT") ||
         !strcmp(pName, "vkCmdBindDescriptorBuffersEXT") ||
         !strcmp(pName, "vkCmdSetDescriptorBufferOffsetsEXT") ||
-        !strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT"))
+        !strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT")
+#if defined(VK_KHR_maintenance6)
+        || !strcmp(pName, "vkCmdSetDescriptorBufferOffsets2EXT")
+#endif
+        )
     {
         StereoDevice *sd = stereo_device_from_handle(device);
         if (!sd)
@@ -429,6 +433,10 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
             return (PFN_vkVoidFunction)stereo_CmdSetDescriptorBufferOffsetsEXT;
         if (!strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT") && sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT)
             return (PFN_vkVoidFunction)stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT;
+#if defined(VK_KHR_maintenance6)
+        if (!strcmp(pName, "vkCmdSetDescriptorBufferOffsets2EXT") && sd->real.CmdSetDescriptorBufferOffsets2EXT)
+            return (PFN_vkVoidFunction)stereo_CmdSetDescriptorBufferOffsets2EXT;
+#endif
         return NULL;
     }
 #endif

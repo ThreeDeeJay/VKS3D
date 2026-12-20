@@ -237,6 +237,33 @@ stereo_CmdSetDescriptorBufferOffsetsEXT(
         firstSet, setCount, pBufferIndices, pOffsets);
 }
 
+#if defined(VK_KHR_maintenance6)
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetDescriptorBufferOffsets2EXT(
+    VkCommandBuffer commandBuffer,
+    const VkSetDescriptorBufferOffsetsInfoEXT *pSetDescriptorBufferOffsetsInfo)
+{
+    StereoDevice *sd = stereo_device_from_command_buffer(commandBuffer);
+    if (!sd || !sd->real.CmdSetDescriptorBufferOffsets2EXT)
+        return;
+    if (pSetDescriptorBufferOffsetsInfo)
+    {
+        const VkSetDescriptorBufferOffsetsInfoEXT *info = pSetDescriptorBufferOffsetsInfo;
+        STEREO_LOG("DESC_BUFFER_OFFSETS2 cb=%p stageFlags=0x%x layout=%p firstSet=%u count=%u",
+            (void *)commandBuffer, (unsigned)info->stageFlags,
+            (void *)(uintptr_t)info->layout, info->firstSet, info->setCount);
+        for (uint32_t i = 0; i < info->setCount; i++)
+            STEREO_LOG("DESC_BUFFER_OFFSET2 cb=%p set=%u bufferIndex=%u offset=%016llx",
+                (void *)commandBuffer, info->firstSet + i,
+                info->pBufferIndices ? info->pBufferIndices[i] : UINT32_MAX,
+                (unsigned long long)(info->pOffsets ? info->pOffsets[i] : 0));
+    }
+    else
+        STEREO_LOG("DESC_BUFFER_OFFSETS2 cb=%p info=NULL", (void *)commandBuffer);
+    sd->real.CmdSetDescriptorBufferOffsets2EXT(commandBuffer, pSetDescriptorBufferOffsetsInfo);
+}
+#endif
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT(
     VkCommandBuffer commandBuffer,

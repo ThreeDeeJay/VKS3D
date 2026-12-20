@@ -398,6 +398,9 @@ typedef struct RealDeviceDispatch {
     PFN_vkCmdSetDescriptorBufferOffsetsEXT CmdSetDescriptorBufferOffsetsEXT;
     PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT CmdBindDescriptorBufferEmbeddedSamplersEXT;
 #endif
+#if defined(VK_EXT_descriptor_buffer) && defined(VK_KHR_maintenance6)
+    PFN_vkCmdSetDescriptorBufferOffsets2EXT CmdSetDescriptorBufferOffsets2EXT;
+#endif
 #ifdef VK_KHR_maintenance6
     PFN_vkCmdBindDescriptorSets2KHR CmdBindDescriptorSets2KHR;
 #endif
@@ -940,6 +943,9 @@ VKAPI_ATTR void VKAPI_CALL stereo_GetDescriptorEXT(VkDevice device, const VkDesc
 VKAPI_ATTR void VKAPI_CALL stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer, uint32_t bufferCount, const VkDescriptorBufferBindingInfoEXT *pBindingInfos);
 VKAPI_ATTR void VKAPI_CALL stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t setCount, const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets);
 VKAPI_ATTR void VKAPI_CALL stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t set);
+#endif
+#if defined(VK_EXT_descriptor_buffer) && defined(VK_KHR_maintenance6)
+VKAPI_ATTR void VKAPI_CALL stereo_CmdSetDescriptorBufferOffsets2EXT(VkCommandBuffer commandBuffer, const VkSetDescriptorBufferOffsetsInfoEXT *pSetDescriptorBufferOffsetsInfo);
 #endif
 VKAPI_ATTR VkResult VKAPI_CALL stereo_AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *pAllocateInfo, VkDescriptorSet *pDescriptorSets);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_FreeDescriptorSets(VkDevice device, VkDescriptorPool descriptorPool, uint32_t descriptorSetCount, const VkDescriptorSet *pDescriptorSets);

@@ -876,6 +876,9 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     sd->real.CmdBindDescriptorBuffersEXT = (PFN_vkCmdBindDescriptorBuffersEXT)g_real_giPA(real_inst, "vkCmdBindDescriptorBuffersEXT");
     sd->real.CmdSetDescriptorBufferOffsetsEXT = (PFN_vkCmdSetDescriptorBufferOffsetsEXT)g_real_giPA(real_inst, "vkCmdSetDescriptorBufferOffsetsEXT");
     sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT = (PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)g_real_giPA(real_inst, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT");
+#if defined(VK_KHR_maintenance6)
+    sd->real.CmdSetDescriptorBufferOffsets2EXT = (PFN_vkCmdSetDescriptorBufferOffsets2EXT)g_real_giPA(real_inst, "vkCmdSetDescriptorBufferOffsets2EXT");
+#endif
     if (sd->real.GetDeviceProcAddr)
     {
         if (!sd->real.GetDescriptorEXT)
@@ -886,12 +889,20 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
             sd->real.CmdSetDescriptorBufferOffsetsEXT = (PFN_vkCmdSetDescriptorBufferOffsetsEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdSetDescriptorBufferOffsetsEXT");
         if (!sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT)
             sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT = (PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT");
+#if defined(VK_KHR_maintenance6)
+        if (!sd->real.CmdSetDescriptorBufferOffsets2EXT)
+            sd->real.CmdSetDescriptorBufferOffsets2EXT = (PFN_vkCmdSetDescriptorBufferOffsets2EXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdSetDescriptorBufferOffsets2EXT");
+#endif
     }
     STEREO_LOG("DESCRIPTOR_BUFFER_DISPATCH get=%p bind=%p offsets=%p embedded=%p",
         (void *)sd->real.GetDescriptorEXT,
         (void *)sd->real.CmdBindDescriptorBuffersEXT,
         (void *)sd->real.CmdSetDescriptorBufferOffsetsEXT,
         (void *)sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT);
+#if defined(VK_KHR_maintenance6)
+    STEREO_LOG("DESCRIPTOR_BUFFER_OFFSETS2_DISPATCH offsets2=%p",
+        (void *)sd->real.CmdSetDescriptorBufferOffsets2EXT);
+#endif
 #endif
     if (!sd->real.CreateDescriptorUpdateTemplate)
         sd->real.CreateDescriptorUpdateTemplate =
