@@ -10356,8 +10356,14 @@ bool spirv_patch_stereo_fs(
             {
                 STEREO_LOG(
                     "FS_PATCH_REJECT_NO_DESCRIPTOR "
+                    "hash=%016llx "
+                    "result=%u "
+                    "opcode=%s "
                     "sampledImage=%u "
                     "coord=%u",
+                    (unsigned long long)h,
+                    in[i + 2],
+                    spv_op_name(op),
                     in[i+3],
                     coord_id);
                 sb_push_n(&ob, &in[i], wc);
@@ -10447,9 +10453,15 @@ bool spirv_patch_stereo_fs(
             {
                 STEREO_LOG(
                     "FS_PATCH_REJECT "
+                    "hash=%016llx "
+                    "result=%u "
+                    "opcode=%s "
                     "sampledImage=%u "
                     "descriptorVar=%u "
                     "coord=%u",
+                    (unsigned long long)h,
+                    in[i + 2],
+                    spv_op_name(op),
                     in[i + 3],
                     descriptor_var,
                     in[i + 4]);
@@ -10465,11 +10477,17 @@ bool spirv_patch_stereo_fs(
             {
                 STEREO_LOG(
                     "FS_PATCH_REJECT_NON2D "
+                    "hash=%016llx "
+                    "result=%u "
+                    "opcode=%s "
                     "sampledImage=%u "
                     "descriptor=%u "
                     "dim=%d "
                     "coord=%u "
                     "loadedType=%u",
+                    (unsigned long long)h,
+                    in[i + 2],
+                    spv_op_name(op),
                     in[i + 3],
                     descriptor_var,
                     image_dim,
