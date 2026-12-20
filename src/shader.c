@@ -10438,9 +10438,9 @@ bool spirv_patch_stereo_fs(
             }
             int replacement_2d = 0;
             if (image_idx >= 0 &&
+                s.images[image_idx].owner_var == descriptor_var &&
                 s.images[image_idx].dim == SpvDim2D &&
-                s.images[image_idx].replacement_type &&
-                s.images[image_idx].replacement_type == image_type_id)
+                s.images[image_idx].replacement_type)
                 replacement_2d = 1;
             if (!fs_should_patch_sample(&s, h, descriptor_var) && !replacement_2d)
             {
