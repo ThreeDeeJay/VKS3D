@@ -13112,8 +13112,8 @@ stereo_fs_uses_v2_input_sample_coord(const uint32_t *w, size_t words)
         }
         else if (wc >= 4 && w[i + 1] < bound && w[i + 2] < bound && vec2_type[w[i + 1]])
         {
-            uint32_t first = 0;
-            uint32_t last = 0;
+            size_t first = 0;
+            size_t last = 0;
             switch (op)
             {
             case SpvOpCopyObject:
@@ -13138,7 +13138,7 @@ stereo_fs_uses_v2_input_sample_coord(const uint32_t *w, size_t words)
             case SpvOpPhi:
                 if (wc >= 5)
                 {
-                    for (uint32_t k = i + 3; k < i + wc; k += 2)
+                    for (size_t k = i + 3; k < i + wc; k += 2)
                         if (w[k] < bound && coord_v2_input[w[k]])
                             coord_v2_input[w[i + 2]] = 1;
                 }
@@ -13157,7 +13157,7 @@ stereo_fs_uses_v2_input_sample_coord(const uint32_t *w, size_t words)
             default:
                 break;
             }
-            for (uint32_t k = first; k < last; ++k)
+            for (size_t k = first; k < last; ++k)
                 if (w[k] < bound && coord_v2_input[w[k]])
                     coord_v2_input[w[i + 2]] = 1;
         }
@@ -13381,8 +13381,8 @@ stereo_vs_uses_transformed_position(const uint32_t *w, size_t words)
         else
         {
             uint32_t result_id = 0;
-            uint32_t start = 0;
-            uint32_t end = 0;
+            size_t start = 0;
+            size_t end = 0;
             bool derived_op = false;
             switch (op)
             {
