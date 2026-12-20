@@ -10458,13 +10458,25 @@ bool spirv_patch_stereo_fs(
                     "opcode=%s "
                     "sampledImage=%u "
                     "descriptorVar=%u "
-                    "coord=%u",
+                    "coord=%u "
+                    "imageIdx=%d "
+                    "ownerVar=%u "
+                    "stereo=%u "
+                    "dim=%u "
+                    "replacementType=%u "
+                    "loadedImageType=%u",
                     (unsigned long long)h,
                     in[i + 2],
                     spv_op_name(op),
                     in[i + 3],
                     descriptor_var,
-                    in[i + 4]);
+                    in[i + 4],
+                    image_idx,
+                    owner_var,
+                    (image_idx >= 0 ? s.images[image_idx].stereo : 0),
+                    image_dim,
+                    replacement_type,
+                    loaded_image_type);
                 sb_push_n(&ob, &in[i], wc);
                 if (in[i + 1] < id_bound)
                 {
