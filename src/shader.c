@@ -10434,9 +10434,7 @@ bool spirv_patch_stereo_fs(
             }
             for (uint32_t img = 0; img < s.n_img; ++img)
             {
-                if (s.images[img].owner_var == descriptor_var ||
-                    s.images[img].id == image_type_id ||
-                    s.images[img].replacement_type == image_type_id)
+                if (s.images[img].owner_var == descriptor_var)
                 {
                     image_idx = (int)img;
                     break;
@@ -10462,7 +10460,7 @@ bool spirv_patch_stereo_fs(
                     "imageIdx=%d "
                     "ownerVar=%u "
                     "stereo=%u "
-                    "dim=%u "
+                    "dim=%d "
                     "replacementType=%u "
                     "loadedImageType=%u",
                     (unsigned long long)h,
@@ -10472,10 +10470,10 @@ bool spirv_patch_stereo_fs(
                     descriptor_var,
                     in[i + 4],
                     image_idx,
-                    owner_var,
+                    (image_idx >= 0 ? s.images[image_idx].owner_var : 0),
                     (image_idx >= 0 ? s.images[image_idx].stereo : 0),
                     image_dim,
-                    replacement_type,
+                    (image_idx >= 0 ? s.images[image_idx].replacement_type : 0),
                     loaded_image_type);
                 sb_push_n(&ob, &in[i], wc);
                 if (in[i + 1] < id_bound)
