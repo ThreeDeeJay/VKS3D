@@ -871,6 +871,28 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     L(CreateDescriptorUpdateTemplate);
     L(DestroyDescriptorUpdateTemplate);
     L(UpdateDescriptorSetWithTemplate);
+#ifdef VK_EXT_descriptor_buffer
+    sd->real.GetDescriptorEXT = (PFN_vkGetDescriptorEXT)g_real_giPA(real_inst, "vkGetDescriptorEXT");
+    sd->real.CmdBindDescriptorBuffersEXT = (PFN_vkCmdBindDescriptorBuffersEXT)g_real_giPA(real_inst, "vkCmdBindDescriptorBuffersEXT");
+    sd->real.CmdSetDescriptorBufferOffsetsEXT = (PFN_vkCmdSetDescriptorBufferOffsetsEXT)g_real_giPA(real_inst, "vkCmdSetDescriptorBufferOffsetsEXT");
+    sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT = (PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)g_real_giPA(real_inst, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT");
+    if (sd->real.GetDeviceProcAddr)
+    {
+        if (!sd->real.GetDescriptorEXT)
+            sd->real.GetDescriptorEXT = (PFN_vkGetDescriptorEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkGetDescriptorEXT");
+        if (!sd->real.CmdBindDescriptorBuffersEXT)
+            sd->real.CmdBindDescriptorBuffersEXT = (PFN_vkCmdBindDescriptorBuffersEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdBindDescriptorBuffersEXT");
+        if (!sd->real.CmdSetDescriptorBufferOffsetsEXT)
+            sd->real.CmdSetDescriptorBufferOffsetsEXT = (PFN_vkCmdSetDescriptorBufferOffsetsEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdSetDescriptorBufferOffsetsEXT");
+        if (!sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT)
+            sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT = (PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT)sd->real.GetDeviceProcAddr(sd->real_device, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT");
+    }
+    STEREO_LOG("DESCRIPTOR_BUFFER_DISPATCH get=%p bind=%p offsets=%p embedded=%p",
+        (void *)sd->real.GetDescriptorEXT,
+        (void *)sd->real.CmdBindDescriptorBuffersEXT,
+        (void *)sd->real.CmdSetDescriptorBufferOffsetsEXT,
+        (void *)sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT);
+#endif
     if (!sd->real.CreateDescriptorUpdateTemplate)
         sd->real.CreateDescriptorUpdateTemplate =
             (PFN_vkCreateDescriptorUpdateTemplate)g_real_giPA(real_inst, "vkCreateDescriptorUpdateTemplateKHR");

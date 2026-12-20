@@ -392,6 +392,12 @@ typedef struct RealDeviceDispatch {
     PFN_vkCreateDescriptorUpdateTemplate CreateDescriptorUpdateTemplate;
     PFN_vkDestroyDescriptorUpdateTemplate DestroyDescriptorUpdateTemplate;
     PFN_vkUpdateDescriptorSetWithTemplate UpdateDescriptorSetWithTemplate;
+#ifdef VK_EXT_descriptor_buffer
+    PFN_vkGetDescriptorEXT GetDescriptorEXT;
+    PFN_vkCmdBindDescriptorBuffersEXT CmdBindDescriptorBuffersEXT;
+    PFN_vkCmdSetDescriptorBufferOffsetsEXT CmdSetDescriptorBufferOffsetsEXT;
+    PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT CmdBindDescriptorBufferEmbeddedSamplersEXT;
+#endif
 #ifdef VK_KHR_maintenance6
     PFN_vkCmdBindDescriptorSets2KHR CmdBindDescriptorSets2KHR;
 #endif
@@ -728,6 +734,11 @@ typedef struct StereoDevice {
         VkFramebuffer framebuffer;
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
+    struct {
+        VkCommandBuffer cb;
+        VkCommandPool pool;
+    } allocated_command_buffers[MAX_CB_TRACK];
+    uint32_t allocated_command_buffer_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
     uint32_t upgraded_image_count;
     StereoDescriptorSetTrack *descriptor_sets;
@@ -921,6 +932,15 @@ VKAPI_ATTR void     VKAPI_CALL stereo_CmdDrawIndirect(VkCommandBuffer, VkBuffer,
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdDrawIndexedIndirect(VkCommandBuffer, VkBuffer, VkDeviceSize, uint32_t, uint32_t);
 void stereo_descriptor_forget_image_view(StereoDevice *sd, VkImageView imageView);
 void stereo_descriptor_tracking_cleanup(StereoDevice *sd);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_AllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo *pAllocateInfo, VkCommandBuffer *pCommandBuffers);
+VKAPI_ATTR void VKAPI_CALL stereo_FreeCommandBuffers(VkDevice device, VkCommandPool commandPool, uint32_t commandBufferCount, const VkCommandBuffer *pCommandBuffers);
+VKAPI_ATTR void VKAPI_CALL stereo_DestroyCommandPool(VkDevice device, VkCommandPool commandPool, const VkAllocationCallbacks *pAllocator);
+#ifdef VK_EXT_descriptor_buffer
+VKAPI_ATTR void VKAPI_CALL stereo_GetDescriptorEXT(VkDevice device, const VkDescriptorGetInfoEXT *pDescriptorInfo, size_t dataSize, void *pDescriptor);
+VKAPI_ATTR void VKAPI_CALL stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer, uint32_t bufferCount, const VkDescriptorBufferBindingInfoEXT *pBindingInfos);
+VKAPI_ATTR void VKAPI_CALL stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t setCount, const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets);
+VKAPI_ATTR void VKAPI_CALL stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t set);
+#endif
 VKAPI_ATTR VkResult VKAPI_CALL stereo_AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *pAllocateInfo, VkDescriptorSet *pDescriptorSets);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_FreeDescriptorSets(VkDevice device, VkDescriptorPool descriptorPool, uint32_t descriptorSetCount, const VkDescriptorSet *pDescriptorSets);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_ResetDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, VkDescriptorPoolResetFlags flags);

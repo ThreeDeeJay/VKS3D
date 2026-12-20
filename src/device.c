@@ -337,6 +337,32 @@ stereo_CreateDevice(
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     dci.enabledExtensionCount   = total_exts;
     dci.ppEnabledExtensionNames  = (const char* const*)new_exts;
+    for (uint32_t i = 0; i < dci.enabledExtensionCount; i++)
+    {
+        const char *ext = dci.ppEnabledExtensionNames[i];
+        if (ext && (!strcmp(ext, "VK_EXT_descriptor_buffer") ||
+                    !strcmp(ext, "VK_EXT_descriptor_indexing") ||
+                    !strcmp(ext, "VK_KHR_push_descriptor") ||
+                    !strcmp(ext, "VK_EXT_mutable_descriptor_type")))
+            STEREO_LOG("CREATEDEVICE_DESCRIPTOR_EXTENSION name=%s", ext);
+    }
+    for (const VkBaseInStructure *node = (const VkBaseInStructure *)dci.pNext;
+         node; node = node->pNext)
+    {
+        STEREO_LOG("CREATEDEVICE_FEATURE_CHAIN sType=%u", (unsigned)node->sType);
+#ifdef VK_EXT_descriptor_buffer
+        if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT)
+        {
+            const VkPhysicalDeviceDescriptorBufferFeaturesEXT *f =
+                (const VkPhysicalDeviceDescriptorBufferFeaturesEXT *)node;
+            STEREO_LOG("CREATEDEVICE_DESCRIPTOR_BUFFER_FEATURES descriptorBuffer=%u captureReplay=%u imageLayoutIgnored=%u pushDescriptors=%u",
+                (unsigned)f->descriptorBuffer,
+                (unsigned)f->descriptorBufferCaptureReplay,
+                (unsigned)f->descriptorBufferImageLayoutIgnored,
+                (unsigned)f->descriptorBufferPushDescriptors);
+        }
+#endif
+    }
     for (uint32_t i = 0; i < total_exts; i++) {
         if (new_exts[i] &&
             !strcmp(new_exts[i], "VK_EXT_shader_object"))

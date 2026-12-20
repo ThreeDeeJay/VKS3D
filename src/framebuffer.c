@@ -44,6 +44,214 @@ static void stereo_overwrite_projection_binding(
     StereoDevice *sd,
     VkDescriptorSet ds,
     uint32_t binding);
+static bool stereo_descriptor_view_is_upgraded(StereoDevice *sd, VkImageView view);
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_AllocateCommandBuffers(
+    VkDevice device,
+    const VkCommandBufferAllocateInfo *pAllocateInfo,
+    VkCommandBuffer *pCommandBuffers)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.AllocateCommandBuffers)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result = sd->real.AllocateCommandBuffers(sd->real_device, pAllocateInfo, pCommandBuffers);
+    if (result == VK_SUCCESS && pAllocateInfo && pCommandBuffers)
+    {
+        stereo_mutex_lock(&sd->lock);
+        for (uint32_t i = 0; i < pAllocateInfo->commandBufferCount; i++)
+        {
+            VkCommandBuffer cb = pCommandBuffers[i];
+            bool found = false;
+            for (uint32_t j = 0; j < sd->allocated_command_buffer_count; j++)
+                if (sd->allocated_command_buffers[j].cb == cb) { found = true; break; }
+            if (!found && sd->allocated_command_buffer_count < MAX_CB_TRACK)
+            {
+                uint32_t index = sd->allocated_command_buffer_count++;
+                sd->allocated_command_buffers[index].cb = cb;
+                sd->allocated_command_buffers[index].pool = pAllocateInfo->commandPool;
+            }
+            STEREO_LOG("CMD_BUFFER_ALLOC cb=%p level=%u pool=%p tracked=%u",
+                (void *)cb, (unsigned)pAllocateInfo->level,
+                (void *)(uintptr_t)pAllocateInfo->commandPool, (unsigned)!found);
+        }
+        stereo_mutex_unlock(&sd->lock);
+    }
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_FreeCommandBuffers(
+    VkDevice device,
+    VkCommandPool commandPool,
+    uint32_t commandBufferCount,
+    const VkCommandBuffer *pCommandBuffers)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.FreeCommandBuffers)
+        return;
+    sd->real.FreeCommandBuffers(sd->real_device, commandPool, commandBufferCount, pCommandBuffers);
+    if (!pCommandBuffers)
+        return;
+    stereo_mutex_lock(&sd->lock);
+    for (uint32_t i = 0; i < commandBufferCount; i++)
+    {
+        VkCommandBuffer cb = pCommandBuffers[i];
+        for (uint32_t j = 0; j < sd->allocated_command_buffer_count; j++)
+        {
+            if (sd->allocated_command_buffers[j].cb == cb)
+            {
+                sd->allocated_command_buffers[j] = sd->allocated_command_buffers[--sd->allocated_command_buffer_count];
+                break;
+            }
+        }
+        for (uint32_t j = 0; j < sd->cb_track_count; )
+        {
+            if (sd->cb_track[j].cb == cb)
+                sd->cb_track[j] = sd->cb_track[--sd->cb_track_count];
+            else
+                j++;
+        }
+        STEREO_LOG("CMD_BUFFER_FREE cb=%p pool=%p", (void *)cb, (void *)(uintptr_t)commandPool);
+    }
+    stereo_mutex_unlock(&sd->lock);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_DestroyCommandPool(
+    VkDevice device,
+    VkCommandPool commandPool,
+    const VkAllocationCallbacks *pAllocator)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.DestroyCommandPool)
+        return;
+    sd->real.DestroyCommandPool(sd->real_device, commandPool, pAllocator);
+    stereo_mutex_lock(&sd->lock);
+    for (uint32_t i = 0; i < sd->allocated_command_buffer_count; )
+    {
+        if (sd->allocated_command_buffers[i].pool == commandPool)
+        {
+            VkCommandBuffer cb = sd->allocated_command_buffers[i].cb;
+            sd->allocated_command_buffers[i] = sd->allocated_command_buffers[--sd->allocated_command_buffer_count];
+            for (uint32_t j = 0; j < sd->cb_track_count; )
+            {
+                if (sd->cb_track[j].cb == cb)
+                    sd->cb_track[j] = sd->cb_track[--sd->cb_track_count];
+                else
+                    j++;
+            }
+            STEREO_LOG("CMD_BUFFER_POOL_DESTROY cb=%p pool=%p", (void *)cb, (void *)(uintptr_t)commandPool);
+        }
+        else
+            i++;
+    }
+    stereo_mutex_unlock(&sd->lock);
+}
+
+#ifdef VK_EXT_descriptor_buffer
+VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorEXT(
+    VkDevice device,
+    const VkDescriptorGetInfoEXT *pDescriptorInfo,
+    size_t dataSize,
+    void *pDescriptor)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.GetDescriptorEXT)
+        return;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    const VkDescriptorImageInfo *imageInfo = NULL;
+    if (pDescriptorInfo)
+    {
+        switch (pDescriptorInfo->type)
+        {
+        case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+            imageInfo = pDescriptorInfo->data.pCombinedImageSampler;
+            break;
+        case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            imageInfo = pDescriptorInfo->data.pSampledImage;
+            break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+            imageInfo = pDescriptorInfo->data.pStorageImage;
+            break;
+        case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+            imageInfo = pDescriptorInfo->data.pInputAttachmentImage;
+            break;
+        default:
+            break;
+        }
+    }
+    if (imageInfo)
+    {
+        view = imageInfo->imageView;
+        layout = imageInfo->imageLayout;
+    }
+    bool upgraded = view != VK_NULL_HANDLE && stereo_descriptor_view_is_upgraded(sd, view);
+    STEREO_LOG("DESC_BUFFER_GET type=%u size=%zu view=%p layout=%u upgraded=%u output=%p",
+        pDescriptorInfo ? (unsigned)pDescriptorInfo->type : UINT32_MAX,
+        dataSize, (void *)(uintptr_t)view, (unsigned)layout, (unsigned)upgraded, pDescriptor);
+    sd->real.GetDescriptorEXT(sd->real_device, pDescriptorInfo, dataSize, pDescriptor);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorBuffersEXT(
+    VkCommandBuffer commandBuffer,
+    uint32_t bufferCount,
+    const VkDescriptorBufferBindingInfoEXT *pBindingInfos)
+{
+    StereoDevice *sd = stereo_device_from_command_buffer(commandBuffer);
+    if (!sd || !sd->real.CmdBindDescriptorBuffersEXT)
+        return;
+    STEREO_LOG("DESC_BUFFER_BIND cb=%p count=%u", (void *)commandBuffer, bufferCount);
+    for (uint32_t i = 0; pBindingInfos && i < bufferCount; i++)
+        STEREO_LOG("DESC_BUFFER_BIND_INFO cb=%p index=%u address=%016llx usage=0x%llx",
+            (void *)commandBuffer, i,
+            (unsigned long long)pBindingInfos[i].address,
+            (unsigned long long)pBindingInfos[i].usage);
+    sd->real.CmdBindDescriptorBuffersEXT(commandBuffer, bufferCount, pBindingInfos);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetDescriptorBufferOffsetsEXT(
+    VkCommandBuffer commandBuffer,
+    VkPipelineBindPoint pipelineBindPoint,
+    VkPipelineLayout layout,
+    uint32_t firstSet,
+    uint32_t setCount,
+    const uint32_t *pBufferIndices,
+    const VkDeviceSize *pOffsets)
+{
+    StereoDevice *sd = stereo_device_from_command_buffer(commandBuffer);
+    if (!sd || !sd->real.CmdSetDescriptorBufferOffsetsEXT)
+        return;
+    STEREO_LOG("DESC_BUFFER_OFFSETS cb=%p bindPoint=%u layout=%p firstSet=%u count=%u",
+        (void *)commandBuffer, (unsigned)pipelineBindPoint, (void *)(uintptr_t)layout, firstSet, setCount);
+    for (uint32_t i = 0; i < setCount; i++)
+        STEREO_LOG("DESC_BUFFER_OFFSET cb=%p set=%u bufferIndex=%u offset=%016llx",
+            (void *)commandBuffer, firstSet + i,
+            pBufferIndices ? pBufferIndices[i] : UINT32_MAX,
+            (unsigned long long)(pOffsets ? pOffsets[i] : 0));
+    sd->real.CmdSetDescriptorBufferOffsetsEXT(commandBuffer, pipelineBindPoint, layout,
+        firstSet, setCount, pBufferIndices, pOffsets);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT(
+    VkCommandBuffer commandBuffer,
+    VkPipelineBindPoint pipelineBindPoint,
+    VkPipelineLayout layout,
+    uint32_t set)
+{
+    StereoDevice *sd = stereo_device_from_command_buffer(commandBuffer);
+    if (!sd || !sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT)
+        return;
+    STEREO_LOG("DESC_BUFFER_EMBEDDED_SAMPLERS cb=%p bindPoint=%u layout=%p set=%u",
+        (void *)commandBuffer, (unsigned)pipelineBindPoint, (void *)(uintptr_t)layout, set);
+    sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT(commandBuffer, pipelineBindPoint, layout, set);
+}
+#endif
 
 /* ── vkCreateFramebuffer ────────────────────────────────────────────────── */
 VKAPI_ATTR VkResult VKAPI_CALL

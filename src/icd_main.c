@@ -382,6 +382,12 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdDrawIndirect);
     GDPA_WRAP("vkCmdDrawIndexedIndirect",
               stereo_CmdDrawIndexedIndirect);
+    GDPA_WRAP("vkAllocateCommandBuffers",
+              stereo_AllocateCommandBuffers);
+    GDPA_WRAP("vkFreeCommandBuffers",
+              stereo_FreeCommandBuffers);
+    GDPA_WRAP("vkDestroyCommandPool",
+              stereo_DestroyCommandPool);
     GDPA_WRAP("vkAllocateDescriptorSets",
               stereo_AllocateDescriptorSets);
     GDPA_WRAP("vkFreeDescriptorSets",
@@ -406,6 +412,26 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
         return (PFN_vkVoidFunction)stereo_UpdateDescriptorSetWithTemplate;
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
+#ifdef VK_EXT_descriptor_buffer
+    if (!strcmp(pName, "vkGetDescriptorEXT") ||
+        !strcmp(pName, "vkCmdBindDescriptorBuffersEXT") ||
+        !strcmp(pName, "vkCmdSetDescriptorBufferOffsetsEXT") ||
+        !strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT"))
+    {
+        StereoDevice *sd = stereo_device_from_handle(device);
+        if (!sd)
+            return NULL;
+        if (!strcmp(pName, "vkGetDescriptorEXT") && sd->real.GetDescriptorEXT)
+            return (PFN_vkVoidFunction)stereo_GetDescriptorEXT;
+        if (!strcmp(pName, "vkCmdBindDescriptorBuffersEXT") && sd->real.CmdBindDescriptorBuffersEXT)
+            return (PFN_vkVoidFunction)stereo_CmdBindDescriptorBuffersEXT;
+        if (!strcmp(pName, "vkCmdSetDescriptorBufferOffsetsEXT") && sd->real.CmdSetDescriptorBufferOffsetsEXT)
+            return (PFN_vkVoidFunction)stereo_CmdSetDescriptorBufferOffsetsEXT;
+        if (!strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT") && sd->real.CmdBindDescriptorBufferEmbeddedSamplersEXT)
+            return (PFN_vkVoidFunction)stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT;
+        return NULL;
+    }
+#endif
 #ifdef VK_KHR_maintenance6
     if (!strcmp(pName, "vkCmdBindDescriptorSets2KHR") ||
         !strcmp(pName, "vkCmdBindDescriptorSets2"))

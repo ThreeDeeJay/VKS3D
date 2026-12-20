@@ -1203,6 +1203,10 @@ stereo_device_from_command_buffer(
     {
         StereoDevice *sd = &g_devices[d];
 
+        for (uint32_t i = 0; i < sd->allocated_command_buffer_count; i++)
+            if (sd->allocated_command_buffers[i].cb == cb)
+                return sd;
+
         for (uint32_t i = 0; i < sd->cb_track_count; i++)
         {
             if (sd->cb_track[i].cb == cb)
