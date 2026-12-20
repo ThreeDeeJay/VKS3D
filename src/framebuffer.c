@@ -280,6 +280,77 @@ stereo_CmdBindDescriptorBufferEmbeddedSamplersEXT(
 }
 #endif
 
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *ci, const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *out)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.CreateDescriptorSetLayout) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = sd->real.CreateDescriptorSetLayout(device, ci, allocator, out);
+    if (r == VK_SUCCESS && ci && out)
+    {
+        const VkDescriptorSetLayoutBindingFlagsCreateInfo *bf = NULL;
+        for (const VkBaseInStructure *p = (const VkBaseInStructure *)ci->pNext; p; p = p->pNext)
+            if (p->sType == VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO) bf = (const VkDescriptorSetLayoutBindingFlagsCreateInfo *)p;
+        STEREO_LOG("DESC_LAYOUT_CREATE layout=%p flags=0x%x bindings=%u", (void *)(uintptr_t)*out, ci->flags, ci->bindingCount);
+        for (uint32_t i = 0; i < ci->bindingCount; i++)
+            STEREO_LOG("DESC_LAYOUT_BINDING layout=%p binding=%u type=%u count=%u stages=0x%x bindingFlags=0x%x", (void *)(uintptr_t)*out, ci->pBindings[i].binding, (unsigned)ci->pBindings[i].descriptorType, ci->pBindings[i].descriptorCount, ci->pBindings[i].stageFlags, bf && bf->pBindingFlags ? bf->pBindingFlags[i] : 0);
+    }
+    return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout, const VkAllocationCallbacks *allocator)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.DestroyDescriptorSetLayout) return;
+    STEREO_LOG("DESC_LAYOUT_DESTROY layout=%p", (void *)(uintptr_t)layout);
+    sd->real.DestroyDescriptorSetLayout(device, layout, allocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *ci, const VkAllocationCallbacks *allocator, VkPipelineLayout *out)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.CreatePipelineLayout) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult r = sd->real.CreatePipelineLayout(device, ci, allocator, out);
+    if (r == VK_SUCCESS && ci && out)
+    {
+        STEREO_LOG("PIPELINE_LAYOUT_CREATE layout=%p setLayouts=%u pushConstants=%u", (void *)(uintptr_t)*out, ci->setLayoutCount, ci->pushConstantRangeCount);
+        for (uint32_t i = 0; i < ci->setLayoutCount; i++) STEREO_LOG("PIPELINE_LAYOUT_SET layout=%p set=%u descriptorLayout=%p", (void *)(uintptr_t)*out, i, (void *)(uintptr_t)ci->pSetLayouts[i]);
+    }
+    return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_DestroyPipelineLayout(VkDevice device, VkPipelineLayout layout, const VkAllocationCallbacks *allocator)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.DestroyPipelineLayout) return;
+    STEREO_LOG("PIPELINE_LAYOUT_DESTROY layout=%p", (void *)(uintptr_t)layout);
+    sd->real.DestroyPipelineLayout(device, layout, allocator);
+}
+
+#ifdef VK_EXT_descriptor_buffer
+VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorSetLayoutSizeEXT(VkDevice device, VkDescriptorSetLayout layout, VkDeviceSize *size)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.GetDescriptorSetLayoutSizeEXT) return;
+    sd->real.GetDescriptorSetLayoutSizeEXT(device, layout, size);
+    STEREO_LOG("DESC_LAYOUT_SIZE layout=%p size=%016llx", (void *)(uintptr_t)layout, (unsigned long long)(size ? *size : 0));
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorSetLayoutBindingOffsetEXT(VkDevice device, VkDescriptorSetLayout layout, uint32_t binding, VkDeviceSize *offset)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.GetDescriptorSetLayoutBindingOffsetEXT) return;
+    sd->real.GetDescriptorSetLayoutBindingOffsetEXT(device, layout, binding, offset);
+    STEREO_LOG("DESC_LAYOUT_OFFSET layout=%p binding=%u offset=%016llx", (void *)(uintptr_t)layout, binding, (unsigned long long)(offset ? *offset : 0));
+}
+#endif
+
 /* ── vkCreateFramebuffer ────────────────────────────────────────────────── */
 VKAPI_ATTR VkResult VKAPI_CALL
 stereo_CreateFramebuffer(

@@ -872,6 +872,8 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     L(DestroyDescriptorUpdateTemplate);
     L(UpdateDescriptorSetWithTemplate);
 #ifdef VK_EXT_descriptor_buffer
+    sd->real.GetDescriptorSetLayoutSizeEXT = (PFN_vkGetDescriptorSetLayoutSizeEXT)g_real_giPA(real_inst, "vkGetDescriptorSetLayoutSizeEXT");
+    sd->real.GetDescriptorSetLayoutBindingOffsetEXT = (PFN_vkGetDescriptorSetLayoutBindingOffsetEXT)g_real_giPA(real_inst, "vkGetDescriptorSetLayoutBindingOffsetEXT");
     sd->real.GetDescriptorEXT = (PFN_vkGetDescriptorEXT)g_real_giPA(real_inst, "vkGetDescriptorEXT");
     sd->real.CmdBindDescriptorBuffersEXT = (PFN_vkCmdBindDescriptorBuffersEXT)g_real_giPA(real_inst, "vkCmdBindDescriptorBuffersEXT");
     sd->real.CmdSetDescriptorBufferOffsetsEXT = (PFN_vkCmdSetDescriptorBufferOffsetsEXT)g_real_giPA(real_inst, "vkCmdSetDescriptorBufferOffsetsEXT");
