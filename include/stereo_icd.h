@@ -312,6 +312,7 @@ typedef struct RealDeviceDispatch {
     PFN_vkFlushMappedMemoryRanges    FlushMappedMemoryRanges;
     PFN_vkInvalidateMappedMemoryRanges InvalidateMappedMemoryRanges;
     PFN_vkBindBufferMemory           BindBufferMemory;
+    PFN_vkBindBufferMemory2          BindBufferMemory2;
     PFN_vkBindImageMemory            BindImageMemory;
     PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements;
     PFN_vkGetImageMemoryRequirements  GetImageMemoryRequirements;
@@ -941,6 +942,13 @@ VKAPI_ATTR VkResult VKAPI_CALL stereo_AllocateCommandBuffers(VkDevice device, co
 VKAPI_ATTR void VKAPI_CALL stereo_FreeCommandBuffers(VkDevice device, VkCommandPool commandPool, uint32_t commandBufferCount, const VkCommandBuffer *pCommandBuffers);
 VKAPI_ATTR void VKAPI_CALL stereo_DestroyCommandPool(VkDevice device, VkCommandPool commandPool, const VkAllocationCallbacks *pAllocator);
 #ifdef VK_EXT_descriptor_buffer
+VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateBuffer(VkDevice device, const VkBufferCreateInfo *ci, const VkAllocationCallbacks *allocator, VkBuffer *out);
+VKAPI_ATTR void VKAPI_CALL stereo_DestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_BindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_BindBufferMemory2(VkDevice device, uint32_t count, const VkBindBufferMemoryInfo *infos);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_MapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **data);
+VKAPI_ATTR void VKAPI_CALL stereo_UnmapMemory(VkDevice device, VkDeviceMemory memory);
+VKAPI_ATTR VkDeviceAddress VKAPI_CALL stereo_GetBufferDeviceAddress(VkDevice device, const VkBufferDeviceAddressInfo *info);
 VKAPI_ATTR void VKAPI_CALL stereo_GetDescriptorEXT(VkDevice device, const VkDescriptorGetInfoEXT *pDescriptorInfo, size_t dataSize, void *pDescriptor);
 VKAPI_ATTR void VKAPI_CALL stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer, uint32_t bufferCount, const VkDescriptorBufferBindingInfoEXT *pBindingInfos);
 VKAPI_ATTR void VKAPI_CALL stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t setCount, const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets);

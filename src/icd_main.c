@@ -410,6 +410,23 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
         return (PFN_vkVoidFunction)stereo_DestroyDescriptorUpdateTemplate;
     if (!strcmp(pName, "vkUpdateDescriptorSetWithTemplateKHR"))
         return (PFN_vkVoidFunction)stereo_UpdateDescriptorSetWithTemplate;
+    GDPA_WRAP("vkCreateBuffer", stereo_CreateBuffer);
+    GDPA_WRAP("vkDestroyBuffer", stereo_DestroyBuffer);
+    GDPA_WRAP("vkBindBufferMemory", stereo_BindBufferMemory);
+    GDPA_WRAP("vkBindBufferMemory2", stereo_BindBufferMemory2);
+    if (!strcmp(pName, "vkBindBufferMemory2KHR"))
+    {
+        StereoDevice *sd = stereo_device_from_handle(device);
+        if (sd && sd->real.BindBufferMemory2) return (PFN_vkVoidFunction)stereo_BindBufferMemory2;
+    }
+    GDPA_WRAP("vkMapMemory", stereo_MapMemory);
+    GDPA_WRAP("vkUnmapMemory", stereo_UnmapMemory);
+    if (!strcmp(pName, "vkGetBufferDeviceAddress") || !strcmp(pName, "vkGetBufferDeviceAddressKHR"))
+    {
+        StereoDevice *sd = stereo_device_from_handle(device);
+        if (sd && sd->real.GetBufferDeviceAddress)
+            return (PFN_vkVoidFunction)stereo_GetBufferDeviceAddress;
+    }
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
     GDPA_WRAP("vkCreateDescriptorSetLayout",

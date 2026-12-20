@@ -823,7 +823,7 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     L(DestroyDevice); L(GetDeviceQueue); L(QueueSubmit); L(QueueWaitIdle);
     L(DeviceWaitIdle); L(AllocateMemory); L(FreeMemory); L(MapMemory);
     L(UnmapMemory); L(FlushMappedMemoryRanges); L(InvalidateMappedMemoryRanges);
-    L(BindBufferMemory); L(BindImageMemory);
+    L(BindBufferMemory); L(BindBufferMemory2); L(BindImageMemory);
     L(GetBufferMemoryRequirements); L(GetImageMemoryRequirements);
     L(CreateFence); L(DestroyFence); L(ResetFences); L(GetFenceStatus); L(WaitForFences);
     L(CreateSemaphore); L(DestroySemaphore);
