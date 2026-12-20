@@ -433,6 +433,7 @@ stereo_DestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator)
         sd->stereo_ubo = VK_NULL_HANDLE;
         sd->stereo_ubo_mem = VK_NULL_HANDLE;
     }
+    stereo_descriptor_tracking_cleanup(sd);
     free(sd->pipeline_info);
     sd->pipeline_info = NULL;
     sd->pipeline_info_count = 0;

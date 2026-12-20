@@ -382,6 +382,14 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdDrawIndirect);
     GDPA_WRAP("vkCmdDrawIndexedIndirect",
               stereo_CmdDrawIndexedIndirect);
+    GDPA_WRAP("vkAllocateDescriptorSets",
+              stereo_AllocateDescriptorSets);
+    GDPA_WRAP("vkFreeDescriptorSets",
+              stereo_FreeDescriptorSets);
+    GDPA_WRAP("vkResetDescriptorPool",
+              stereo_ResetDescriptorPool);
+    GDPA_WRAP("vkDestroyDescriptorPool",
+              stereo_DestroyDescriptorPool);
     GDPA_WRAP("vkUpdateDescriptorSets",
               stereo_UpdateDescriptorSets);
     GDPA_WRAP("vkCreateDescriptorUpdateTemplate",
@@ -390,6 +398,12 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_DestroyDescriptorUpdateTemplate);
     GDPA_WRAP("vkUpdateDescriptorSetWithTemplate",
               stereo_UpdateDescriptorSetWithTemplate);
+    if (!strcmp(pName, "vkCreateDescriptorUpdateTemplateKHR"))
+        return (PFN_vkVoidFunction)stereo_CreateDescriptorUpdateTemplate;
+    if (!strcmp(pName, "vkDestroyDescriptorUpdateTemplateKHR"))
+        return (PFN_vkVoidFunction)stereo_DestroyDescriptorUpdateTemplate;
+    if (!strcmp(pName, "vkUpdateDescriptorSetWithTemplateKHR"))
+        return (PFN_vkVoidFunction)stereo_UpdateDescriptorSetWithTemplate;
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
 #ifdef VK_KHR_maintenance6

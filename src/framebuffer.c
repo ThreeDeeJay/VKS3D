@@ -13,6 +13,7 @@
  */
 
 #include <string.h>
+#include <stdlib.h>
 #include "stereo_icd.h"
 
 StereoDevice* stereo_device_from_command_buffer(VkCommandBuffer cb);
@@ -2099,6 +2100,317 @@ static void stereo_overwrite_projection_binding(
         (void *)(uintptr_t)sd->stereo_ubo);
 }
 
+static bool
+stereo_descriptor_is_image_type(
+    VkDescriptorType type)
+{
+    return type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+        type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+        type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+        type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+}
+static bool
+stereo_descriptor_view_is_upgraded(
+    StereoDevice *sd,
+    VkImageView view)
+{
+    if (view == VK_NULL_HANDLE)
+        return false;
+    for (uint32_t i = 0; i < sd->upgraded_view_count; i++)
+    {
+        if (sd->upgraded_views[i] == view)
+            return true;
+    }
+    return false;
+}
+static StereoDescriptorResourceTrack **
+stereo_descriptor_find_resource(
+    StereoDevice *sd,
+    VkDescriptorSet set,
+    uint32_t binding,
+    uint32_t element)
+{
+    StereoDescriptorResourceTrack **p = &sd->descriptor_resources;
+    while (*p)
+    {
+        if ((*p)->set == set &&
+            (*p)->binding == binding &&
+            (*p)->array_element == element)
+            break;
+        p = &(*p)->next;
+    }
+    return p;
+}
+static void
+stereo_descriptor_store_locked(
+    StereoDevice *sd,
+    VkDescriptorSet set,
+    uint32_t binding,
+    uint32_t element,
+    VkDescriptorType type,
+    VkImageView view,
+    VkImageLayout layout)
+{
+    StereoDescriptorResourceTrack **slot =
+        stereo_descriptor_find_resource(sd, set, binding, element);
+    if (!stereo_descriptor_is_image_type(type))
+    {
+        if (*slot)
+        {
+            StereoDescriptorResourceTrack *old = *slot;
+            *slot = old->next;
+            free(old);
+        }
+        return;
+    }
+    if (!*slot)
+    {
+        *slot = calloc(1, sizeof(**slot));
+        if (!*slot)
+        {
+            STEREO_LOG("DESC_TRACK_OOM set=%p binding=%u element=%u",
+                (void *)(uintptr_t)set, binding, element);
+            return;
+        }
+    }
+    (*slot)->set = set;
+    (*slot)->binding = binding;
+    (*slot)->array_element = element;
+    (*slot)->descriptor_type = type;
+    (*slot)->image_view = view;
+    (*slot)->image_layout = layout;
+    (*slot)->upgraded = stereo_descriptor_view_is_upgraded(sd, view);
+}
+static bool
+stereo_descriptor_read_locked(
+    StereoDevice *sd,
+    VkDescriptorSet set,
+    uint32_t binding,
+    uint32_t element,
+    VkDescriptorType *type,
+    VkImageView *view,
+    VkImageLayout *layout,
+    VkBool32 *upgraded)
+{
+    StereoDescriptorResourceTrack **slot =
+        stereo_descriptor_find_resource(sd, set, binding, element);
+    if (!*slot)
+        return false;
+    if (type) *type = (*slot)->descriptor_type;
+    if (view) *view = (*slot)->image_view;
+    if (layout) *layout = (*slot)->image_layout;
+    if (upgraded) *upgraded = (*slot)->upgraded;
+    return true;
+}
+static void
+stereo_descriptor_remove_set_locked(
+    StereoDevice *sd,
+    VkDescriptorSet set)
+{
+    StereoDescriptorResourceTrack **rp = &sd->descriptor_resources;
+    while (*rp)
+    {
+        if ((*rp)->set == set)
+        {
+            StereoDescriptorResourceTrack *old = *rp;
+            *rp = old->next;
+            free(old);
+        }
+        else
+            rp = &(*rp)->next;
+    }
+    StereoDescriptorSetTrack **sp = &sd->descriptor_sets;
+    while (*sp)
+    {
+        if ((*sp)->set == set)
+        {
+            StereoDescriptorSetTrack *old = *sp;
+            *sp = old->next;
+            free(old);
+            break;
+        }
+        sp = &(*sp)->next;
+    }
+}
+static void
+stereo_descriptor_remove_pool_locked(
+    StereoDevice *sd,
+    VkDescriptorPool pool)
+{
+    StereoDescriptorSetTrack *set = sd->descriptor_sets;
+    while (set)
+    {
+        StereoDescriptorSetTrack *next = set->next;
+        if (set->pool == pool)
+            stereo_descriptor_remove_set_locked(sd, set->set);
+        set = next;
+    }
+}
+static void
+stereo_descriptor_register_set_locked(
+    StereoDevice *sd,
+    VkDescriptorSet set,
+    VkDescriptorPool pool)
+{
+    for (StereoDescriptorSetTrack *p = sd->descriptor_sets; p; p = p->next)
+    {
+        if (p->set == set)
+        {
+            p->pool = pool;
+            return;
+        }
+    }
+    StereoDescriptorSetTrack *track = calloc(1, sizeof(*track));
+    if (!track)
+    {
+        STEREO_LOG("DESC_TRACK_SET_OOM set=%p pool=%p",
+            (void *)(uintptr_t)set, (void *)(uintptr_t)pool);
+        return;
+    }
+    track->set = set;
+    track->pool = pool;
+    track->next = sd->descriptor_sets;
+    sd->descriptor_sets = track;
+}
+void
+stereo_descriptor_forget_image_view(
+    StereoDevice *sd,
+    VkImageView imageView)
+{
+    if (!sd || imageView == VK_NULL_HANDLE)
+        return;
+    stereo_mutex_lock(&sd->lock);
+    for (StereoDescriptorResourceTrack *p = sd->descriptor_resources; p; p = p->next)
+    {
+        if (p->image_view == imageView)
+        {
+            STEREO_LOG("DESC_TRACK_VIEW_DESTROY set=%p binding=%u element=%u view=%p",
+                (void *)(uintptr_t)p->set, p->binding, p->array_element,
+                (void *)(uintptr_t)imageView);
+            p->image_view = VK_NULL_HANDLE;
+            p->image_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            p->upgraded = VK_FALSE;
+        }
+    }
+    stereo_mutex_unlock(&sd->lock);
+}
+void
+stereo_descriptor_tracking_cleanup(
+    StereoDevice *sd)
+{
+    if (!sd)
+        return;
+    stereo_mutex_lock(&sd->lock);
+    while (sd->descriptor_resources)
+    {
+        StereoDescriptorResourceTrack *next = sd->descriptor_resources->next;
+        free(sd->descriptor_resources);
+        sd->descriptor_resources = next;
+    }
+    while (sd->descriptor_sets)
+    {
+        StereoDescriptorSetTrack *next = sd->descriptor_sets->next;
+        free(sd->descriptor_sets);
+        sd->descriptor_sets = next;
+    }
+    while (sd->descriptor_templates)
+    {
+        StereoDescriptorTemplateTrack *next = sd->descriptor_templates->next;
+        free(sd->descriptor_templates->entries);
+        free(sd->descriptor_templates);
+        sd->descriptor_templates = next;
+    }
+    stereo_mutex_unlock(&sd->lock);
+}
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_AllocateDescriptorSets(
+    VkDevice device,
+    const VkDescriptorSetAllocateInfo *pAllocateInfo,
+    VkDescriptorSet *pDescriptorSets)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.AllocateDescriptorSets)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result = sd->real.AllocateDescriptorSets(
+        sd->real_device, pAllocateInfo, pDescriptorSets);
+    if (result == VK_SUCCESS && pDescriptorSets)
+    {
+        stereo_mutex_lock(&sd->lock);
+        for (uint32_t i = 0; i < pAllocateInfo->descriptorSetCount; i++)
+        {
+            stereo_descriptor_register_set_locked(
+                sd, pDescriptorSets[i], pAllocateInfo->descriptorPool);
+            STEREO_LOG("DESC_TRACK_SET_ALLOC pool=%p set=%p",
+                (void *)(uintptr_t)pAllocateInfo->descriptorPool,
+                (void *)(uintptr_t)pDescriptorSets[i]);
+        }
+        stereo_mutex_unlock(&sd->lock);
+    }
+    return result;
+}
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_FreeDescriptorSets(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    uint32_t descriptorSetCount,
+    const VkDescriptorSet *pDescriptorSets)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.FreeDescriptorSets)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result = sd->real.FreeDescriptorSets(
+        sd->real_device, descriptorPool, descriptorSetCount, pDescriptorSets);
+    if (result == VK_SUCCESS && pDescriptorSets)
+    {
+        stereo_mutex_lock(&sd->lock);
+        for (uint32_t i = 0; i < descriptorSetCount; i++)
+        {
+            STEREO_LOG("DESC_TRACK_SET_FREE pool=%p set=%p",
+                (void *)(uintptr_t)descriptorPool,
+                (void *)(uintptr_t)pDescriptorSets[i]);
+            stereo_descriptor_remove_set_locked(sd, pDescriptorSets[i]);
+        }
+        stereo_mutex_unlock(&sd->lock);
+    }
+    return result;
+}
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_ResetDescriptorPool(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    VkDescriptorPoolResetFlags flags)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.ResetDescriptorPool)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result = sd->real.ResetDescriptorPool(
+        sd->real_device, descriptorPool, flags);
+    if (result == VK_SUCCESS)
+    {
+        stereo_mutex_lock(&sd->lock);
+        stereo_descriptor_remove_pool_locked(sd, descriptorPool);
+        stereo_mutex_unlock(&sd->lock);
+        STEREO_LOG("DESC_TRACK_POOL_RESET pool=%p",
+            (void *)(uintptr_t)descriptorPool);
+    }
+    return result;
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_DestroyDescriptorPool(
+    VkDevice device,
+    VkDescriptorPool descriptorPool,
+    const VkAllocationCallbacks *pAllocator)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.DestroyDescriptorPool)
+        return;
+    sd->real.DestroyDescriptorPool(sd->real_device, descriptorPool, pAllocator);
+    stereo_mutex_lock(&sd->lock);
+    stereo_descriptor_remove_pool_locked(sd, descriptorPool);
+    stereo_mutex_unlock(&sd->lock);
+    STEREO_LOG("DESC_TRACK_POOL_DESTROY pool=%p",
+        (void *)(uintptr_t)descriptorPool);
+}
 VKAPI_ATTR void VKAPI_CALL
 stereo_UpdateDescriptorSets(
     VkDevice device,
@@ -2109,82 +2421,84 @@ stereo_UpdateDescriptorSets(
 {
     STEREO_LOG("CALLED stereo_UpdateDescriptorSets");
     StereoDevice *sd = stereo_device_from_handle(device);
-    if (!sd)
+    if (!sd || !sd->real.UpdateDescriptorSets)
         return;
-    for (uint32_t i = 0; i < descriptorWriteCount; i++)
-    {
-        const VkWriteDescriptorSet *w = &pDescriptorWrites[i];
-        if (w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-            w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
-        {
-            if (!w->pBufferInfo)
-                continue;
-            for (uint32_t j = 0; j < w->descriptorCount; j++)
-            {
-                STEREO_LOG(
-                    "RT_CAM_WRITE binding=%u dstSet=%p buffer=%p offset=%llu range=%llu type=%u",
-                    w->dstBinding,
-                    (void *)(uintptr_t)w->dstSet,
-                    (void *)(uintptr_t)w->pBufferInfo[j].buffer,
-                    (unsigned long long)w->pBufferInfo[j].offset,
-                    (unsigned long long)w->pBufferInfo[j].range,
-                    w->descriptorType);
-            }
-            continue;
-        }
-        if (!w->pImageInfo)
-            continue;
-        if (w->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
-            w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
-            w->descriptorType != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-            continue;
-        for (uint32_t j = 0; j < w->descriptorCount; j++)
-        {
-            VkImageView view = w->pImageInfo[j].imageView;
-            bool upgraded = false;
-            for (uint32_t k = 0;
-                 k < sd->upgraded_view_count;
-                 k++)
-            {
-                if (sd->upgraded_views[k] == view)
-                {
-                    upgraded = true;
-                    break;
-                }
-            }
-            STEREO_LOG(
-                "DESC_WRITE set=%p binding=%u element=%u view=%p layout=%u type=%u upgraded=%u",
-                (void *)(uintptr_t)w->dstSet,
-                w->dstBinding,
-                w->dstArrayElement + j,
-                (void *)(uintptr_t)view,
-                w->pImageInfo[j].imageLayout,
-                w->descriptorType,
-                upgraded);
-            STEREO_LOG(
-                "DESC_IMAGE_WRITE binding=%u view=%p upgraded=%d",
-                w->dstBinding,
-                (void *)(uintptr_t)view,
-                upgraded);
-            if (upgraded)
-            {
-                STEREO_LOG(
-                    "DESC_IMAGE_UPGRADED binding=%u view=%p descriptorType=%u layout=%u",
-                    w->dstBinding,
-                    (void *)(uintptr_t)view,
-                    w->descriptorType,
-                    w->pImageInfo[j].imageLayout);
-            }
-        }
-    }
     sd->real.UpdateDescriptorSets(
         sd->real_device,
         descriptorWriteCount,
         pDescriptorWrites,
         descriptorCopyCount,
         pDescriptorCopies);
+    stereo_mutex_lock(&sd->lock);
+    for (uint32_t i = 0; i < descriptorWriteCount; i++)
+    {
+        const VkWriteDescriptorSet *w = &pDescriptorWrites[i];
+        if ((w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
+            w->descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) &&
+            w->pBufferInfo)
+        {
+            for (uint32_t j = 0; j < w->descriptorCount; j++)
+            {
+                STEREO_LOG("RT_CAM_WRITE binding=%u dstSet=%p buffer=%p offset=%llu range=%llu type=%u",
+                    w->dstBinding,
+                    (void *)(uintptr_t)w->dstSet,
+                    (void *)(uintptr_t)w->pBufferInfo[j].buffer,
+                    (unsigned long long)w->pBufferInfo[j].offset,
+                    (unsigned long long)w->pBufferInfo[j].range,
+                    (unsigned)w->descriptorType);
+            }
+        }
+        for (uint32_t j = 0; j < w->descriptorCount; j++)
+        {
+            VkImageView view = VK_NULL_HANDLE;
+            VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            if (stereo_descriptor_is_image_type(w->descriptorType) && w->pImageInfo)
+            {
+                view = w->pImageInfo[j].imageView;
+                layout = w->pImageInfo[j].imageLayout;
+            }
+            stereo_descriptor_store_locked(
+                sd, w->dstSet, w->dstBinding, w->dstArrayElement + j,
+                w->descriptorType, view, layout);
+            if (stereo_descriptor_is_image_type(w->descriptorType))
+            {
+                bool upgraded = stereo_descriptor_view_is_upgraded(sd, view);
+                STEREO_LOG("DESC_TRACK_WRITE set=%p binding=%u element=%u type=%u view=%p layout=%u upgraded=%u",
+                    (void *)(uintptr_t)w->dstSet, w->dstBinding,
+                    w->dstArrayElement + j, w->descriptorType,
+                    (void *)(uintptr_t)view, layout, (unsigned)upgraded);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < descriptorCopyCount; i++)
+    {
+        const VkCopyDescriptorSet *c = &pDescriptorCopies[i];
+        for (uint32_t j = 0; j < c->descriptorCount; j++)
+        {
+            VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
+            VkImageView view = VK_NULL_HANDLE;
+            VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VkBool32 upgraded = VK_FALSE;
+            bool found = stereo_descriptor_read_locked(
+                sd, c->srcSet, c->srcBinding, c->srcArrayElement + j,
+                &type, &view, &layout, &upgraded);
+            if (found)
+                stereo_descriptor_store_locked(
+                    sd, c->dstSet, c->dstBinding, c->dstArrayElement + j,
+                    type, view, layout);
+            else
+                stereo_descriptor_store_locked(
+                    sd, c->dstSet, c->dstBinding, c->dstArrayElement + j,
+                    VK_DESCRIPTOR_TYPE_MAX_ENUM, VK_NULL_HANDLE,
+                    VK_IMAGE_LAYOUT_UNDEFINED);
+            STEREO_LOG("DESC_TRACK_COPY src=%p:%u[%u] dst=%p:%u[%u] tracked=%u view=%p upgraded=%u",
+                (void *)(uintptr_t)c->srcSet, c->srcBinding, c->srcArrayElement + j,
+                (void *)(uintptr_t)c->dstSet, c->dstBinding, c->dstArrayElement + j,
+                (unsigned)found, (void *)(uintptr_t)view, (unsigned)upgraded);
+        }
+    }
+    stereo_mutex_unlock(&sd->lock);
 }
-
 VKAPI_ATTR VkResult VKAPI_CALL
 stereo_CreateDescriptorUpdateTemplate(
     VkDevice device,
@@ -2197,7 +2511,7 @@ stereo_CreateDescriptorUpdateTemplate(
     if (!sd || !sd->real.CreateDescriptorUpdateTemplate)
         return VK_ERROR_INITIALIZATION_FAILED;
     STEREO_LOG("DESC_TEMPLATE_CREATE type=%u setLayout=%p pipelineLayout=%p set=%u entries=%u",
-        pCreateInfo->templateType,
+        (unsigned)pCreateInfo->templateType,
         (void *)(uintptr_t)pCreateInfo->descriptorSetLayout,
         (void *)(uintptr_t)pCreateInfo->pipelineLayout,
         pCreateInfo->set,
@@ -2206,22 +2520,47 @@ stereo_CreateDescriptorUpdateTemplate(
     {
         const VkDescriptorUpdateTemplateEntry *e = &pCreateInfo->pDescriptorUpdateEntries[i];
         STEREO_LOG("DESC_TEMPLATE_ENTRY index=%u binding=%u arrayElement=%u count=%u type=%u offset=%zu stride=%zu",
-            i,
-            e->dstBinding,
-            e->dstArrayElement,
-            e->descriptorCount,
-            e->descriptorType,
-            e->offset,
-            e->stride);
+            i, e->dstBinding, e->dstArrayElement, e->descriptorCount,
+            (unsigned)e->descriptorType, e->offset, e->stride);
     }
     VkResult result = sd->real.CreateDescriptorUpdateTemplate(
-        sd->real_device,
-        pCreateInfo,
-        pAllocator,
-        pDescriptorUpdateTemplate);
+        sd->real_device, pCreateInfo, pAllocator, pDescriptorUpdateTemplate);
     STEREO_LOG("DESC_TEMPLATE_CREATED result=%d template=%p",
-        result,
-        result == VK_SUCCESS ? (void *)(uintptr_t)*pDescriptorUpdateTemplate : NULL);
+        result, result == VK_SUCCESS && pDescriptorUpdateTemplate
+            ? (void *)(uintptr_t)*pDescriptorUpdateTemplate : NULL);
+    if (result != VK_SUCCESS || !pDescriptorUpdateTemplate ||
+        pCreateInfo->templateType != VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET)
+        return result;
+    StereoDescriptorTemplateTrack *track = calloc(1, sizeof(*track));
+    if (!track)
+    {
+        STEREO_LOG("DESC_TRACK_TEMPLATE_OOM template=%p",
+            (void *)(uintptr_t)*pDescriptorUpdateTemplate);
+        return result;
+    }
+    if (pCreateInfo->descriptorUpdateEntryCount)
+    {
+        track->entries = malloc(sizeof(*track->entries) *
+            pCreateInfo->descriptorUpdateEntryCount);
+        if (!track->entries)
+        {
+            free(track);
+            STEREO_LOG("DESC_TRACK_TEMPLATE_ENTRIES_OOM template=%p",
+                (void *)(uintptr_t)*pDescriptorUpdateTemplate);
+            return result;
+        }
+        memcpy(track->entries, pCreateInfo->pDescriptorUpdateEntries,
+            sizeof(*track->entries) * pCreateInfo->descriptorUpdateEntryCount);
+    }
+    track->handle = *pDescriptorUpdateTemplate;
+    track->template_type = pCreateInfo->templateType;
+    track->entry_count = pCreateInfo->descriptorUpdateEntryCount;
+    stereo_mutex_lock(&sd->lock);
+    track->next = sd->descriptor_templates;
+    sd->descriptor_templates = track;
+    stereo_mutex_unlock(&sd->lock);
+    STEREO_LOG("DESC_TRACK_TEMPLATE_CREATE template=%p entries=%u",
+        (void *)(uintptr_t)track->handle, track->entry_count);
     return result;
 }
 VKAPI_ATTR void VKAPI_CALL
@@ -2235,10 +2574,23 @@ stereo_DestroyDescriptorUpdateTemplate(
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.DestroyDescriptorUpdateTemplate)
         return;
+    stereo_mutex_lock(&sd->lock);
+    StereoDescriptorTemplateTrack **p = &sd->descriptor_templates;
+    while (*p)
+    {
+        if ((*p)->handle == descriptorUpdateTemplate)
+        {
+            StereoDescriptorTemplateTrack *old = *p;
+            *p = old->next;
+            free(old->entries);
+            free(old);
+            break;
+        }
+        p = &(*p)->next;
+    }
+    stereo_mutex_unlock(&sd->lock);
     sd->real.DestroyDescriptorUpdateTemplate(
-        sd->real_device,
-        descriptorUpdateTemplate,
-        pAllocator);
+        sd->real_device, descriptorUpdateTemplate, pAllocator);
 }
 VKAPI_ATTR void VKAPI_CALL
 stereo_UpdateDescriptorSetWithTemplate(
@@ -2255,12 +2607,66 @@ stereo_UpdateDescriptorSetWithTemplate(
     if (!sd || !sd->real.UpdateDescriptorSetWithTemplate)
         return;
     sd->real.UpdateDescriptorSetWithTemplate(
-        sd->real_device,
-        descriptorSet,
-        descriptorUpdateTemplate,
-        pData);
+        sd->real_device, descriptorSet, descriptorUpdateTemplate, pData);
+    if (!pData)
+        return;
+    stereo_mutex_lock(&sd->lock);
+    StereoDescriptorTemplateTrack *track = sd->descriptor_templates;
+    while (track && track->handle != descriptorUpdateTemplate)
+        track = track->next;
+    if (track && track->template_type == VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET)
+    {
+        for (uint32_t i = 0; i < track->entry_count; i++)
+        {
+            const VkDescriptorUpdateTemplateEntry *e = &track->entries[i];
+            if (e->descriptorCount > 1 && e->stride < sizeof(VkDescriptorImageInfo) &&
+                stereo_descriptor_is_image_type(e->descriptorType))
+            {
+                STEREO_LOG("DESC_TRACK_TEMPLATE_BAD_STRIDE template=%p entry=%u stride=%zu",
+                    (void *)(uintptr_t)descriptorUpdateTemplate, i, e->stride);
+                continue;
+            }
+            for (uint32_t j = 0; j < e->descriptorCount; j++)
+            {
+                VkImageView view = VK_NULL_HANDLE;
+                VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                if (stereo_descriptor_is_image_type(e->descriptorType))
+                {
+                    VkDescriptorImageInfo imageInfo;
+                    if (j && e->stride > ((size_t)-1 - e->offset) / j)
+                    {
+                        STEREO_LOG("DESC_TRACK_TEMPLATE_OFFSET_OVERFLOW template=%p entry=%u element=%u",
+                            (void *)(uintptr_t)descriptorUpdateTemplate, i, j);
+                        continue;
+                    }
+                    size_t offset = e->offset + (size_t)j * e->stride;
+                    memcpy(&imageInfo, (const uint8_t *)pData + offset,
+                        sizeof(imageInfo));
+                    view = imageInfo.imageView;
+                    layout = imageInfo.imageLayout;
+                }
+                stereo_descriptor_store_locked(
+                    sd, descriptorSet, e->dstBinding, e->dstArrayElement + j,
+                    e->descriptorType, view, layout);
+                if (stereo_descriptor_is_image_type(e->descriptorType))
+                {
+                    bool upgraded = stereo_descriptor_view_is_upgraded(sd, view);
+                    STEREO_LOG("DESC_TRACK_TEMPLATE_WRITE set=%p template=%p binding=%u element=%u type=%u view=%p upgraded=%u",
+                        (void *)(uintptr_t)descriptorSet,
+                        (void *)(uintptr_t)descriptorUpdateTemplate,
+                        e->dstBinding, e->dstArrayElement + j,
+                        e->descriptorType, (void *)(uintptr_t)view, (unsigned)upgraded);
+                }
+            }
+        }
+    }
+    else
+    {
+        STEREO_LOG("DESC_TRACK_TEMPLATE_MISS template=%p",
+            (void *)(uintptr_t)descriptorUpdateTemplate);
+    }
+    stereo_mutex_unlock(&sd->lock);
 }
-
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindDescriptorSets(
     VkCommandBuffer commandBuffer,

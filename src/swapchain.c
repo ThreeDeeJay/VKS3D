@@ -1801,6 +1801,7 @@ stereo_DestroyImageView(
     //STEREO_LOG(
     //    "[VIEW DESTROY LOOKUP] count=%u",
     //    sd->upgraded_view_count);
+    stereo_descriptor_forget_image_view(sd, imageView);
 
     for (uint32_t i = 0;
          i < sd->upgraded_view_count;

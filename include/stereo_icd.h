@@ -572,6 +572,28 @@ typedef struct StereoFramebufferTrack {
     bool          has_mv;
 } StereoFramebufferTrack;
 
+typedef struct StereoDescriptorSetTrack {
+    VkDescriptorSet set;
+    VkDescriptorPool pool;
+    struct StereoDescriptorSetTrack *next;
+} StereoDescriptorSetTrack;
+typedef struct StereoDescriptorResourceTrack {
+    VkDescriptorSet set;
+    uint32_t binding;
+    uint32_t array_element;
+    VkDescriptorType descriptor_type;
+    VkImageView image_view;
+    VkImageLayout image_layout;
+    VkBool32 upgraded;
+    struct StereoDescriptorResourceTrack *next;
+} StereoDescriptorResourceTrack;
+typedef struct StereoDescriptorTemplateTrack {
+    VkDescriptorUpdateTemplate handle;
+    VkDescriptorUpdateTemplateType template_type;
+    uint32_t entry_count;
+    VkDescriptorUpdateTemplateEntry *entries;
+    struct StereoDescriptorTemplateTrack *next;
+} StereoDescriptorTemplateTrack;
 typedef struct StereoPipelineInfo
 {
     VkPipeline pipeline;
@@ -708,6 +730,9 @@ typedef struct StereoDevice {
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
     uint32_t upgraded_image_count;
+    StereoDescriptorSetTrack *descriptor_sets;
+    StereoDescriptorResourceTrack *descriptor_resources;
+    StereoDescriptorTemplateTrack *descriptor_templates;
 } StereoDevice;
 
 void stereo_write_ubo(StereoDevice *sd);
@@ -894,6 +919,12 @@ VKAPI_ATTR void     VKAPI_CALL stereo_CmdDraw(VkCommandBuffer, uint32_t, uint32_
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdDrawIndexed(VkCommandBuffer, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdDrawIndirect(VkCommandBuffer, VkBuffer, VkDeviceSize, uint32_t, uint32_t);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdDrawIndexedIndirect(VkCommandBuffer, VkBuffer, VkDeviceSize, uint32_t, uint32_t);
+void stereo_descriptor_forget_image_view(StereoDevice *sd, VkImageView imageView);
+void stereo_descriptor_tracking_cleanup(StereoDevice *sd);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *pAllocateInfo, VkDescriptorSet *pDescriptorSets);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_FreeDescriptorSets(VkDevice device, VkDescriptorPool descriptorPool, uint32_t descriptorSetCount, const VkDescriptorSet *pDescriptorSets);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_ResetDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, VkDescriptorPoolResetFlags flags);
+VKAPI_ATTR void VKAPI_CALL stereo_DestroyDescriptorPool(VkDevice device, VkDescriptorPool descriptorPool, const VkAllocationCallbacks *pAllocator);
 VKAPI_ATTR void     VKAPI_CALL stereo_UpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount, const VkWriteDescriptorSet *pDescriptorWrites, uint32_t descriptorCopyCount, const VkCopyDescriptorSet *pDescriptorCopies);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo *pCreateInfo, const VkAllocationCallbacks *pAllocator, VkDescriptorUpdateTemplate *pDescriptorUpdateTemplate);
 VKAPI_ATTR void     VKAPI_CALL stereo_DestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate descriptorUpdateTemplate, const VkAllocationCallbacks *pAllocator);
