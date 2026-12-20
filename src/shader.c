@@ -10576,17 +10576,23 @@ bool spirv_patch_stereo_fs(
             /* Emit modified sample instruction: word[4] = new coord */
             STEREO_LOG(
                 "FS_SAMPLE_REWRITE "
+                "hash=%016llx "
                 "result=%u "
                 "sampledImage=%u "
                 "descriptor=%u "
                 "coord2d=%u "
                 "coord3d=%u "
+                "coordType=%d "
+                "coord3Type=%u "
                 "opcode=%s",
+                (unsigned long long)h,
                 in[i + 2],
                 in[i + 3],
                 descriptor_var,
                 coord_id,
                 id_c3,
+                coord_type,
+                new_v3f_id,
                 spv_op_name(op));
             STEREO_LOG(
                 "FS_SAMPLE_REWRITE_DONE "
