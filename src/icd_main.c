@@ -412,8 +412,18 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
         return (PFN_vkVoidFunction)stereo_UpdateDescriptorSetWithTemplate;
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
+    GDPA_WRAP("vkCreateDescriptorSetLayout",
+              stereo_CreateDescriptorSetLayout);
+    GDPA_WRAP("vkDestroyDescriptorSetLayout",
+              stereo_DestroyDescriptorSetLayout);
+    GDPA_WRAP("vkCreatePipelineLayout",
+              stereo_CreatePipelineLayout);
+    GDPA_WRAP("vkDestroyPipelineLayout",
+              stereo_DestroyPipelineLayout);
 #ifdef VK_EXT_descriptor_buffer
-    if (!strcmp(pName, "vkGetDescriptorEXT") ||
+    if (!strcmp(pName, "vkGetDescriptorSetLayoutSizeEXT") ||
+        !strcmp(pName, "vkGetDescriptorSetLayoutBindingOffsetEXT") ||
+        !strcmp(pName, "vkGetDescriptorEXT") ||
         !strcmp(pName, "vkCmdBindDescriptorBuffersEXT") ||
         !strcmp(pName, "vkCmdSetDescriptorBufferOffsetsEXT") ||
         !strcmp(pName, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT")
@@ -425,6 +435,10 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
         StereoDevice *sd = stereo_device_from_handle(device);
         if (!sd)
             return NULL;
+        if (!strcmp(pName, "vkGetDescriptorSetLayoutSizeEXT") && sd->real.GetDescriptorSetLayoutSizeEXT)
+            return (PFN_vkVoidFunction)stereo_GetDescriptorSetLayoutSizeEXT;
+        if (!strcmp(pName, "vkGetDescriptorSetLayoutBindingOffsetEXT") && sd->real.GetDescriptorSetLayoutBindingOffsetEXT)
+            return (PFN_vkVoidFunction)stereo_GetDescriptorSetLayoutBindingOffsetEXT;
         if (!strcmp(pName, "vkGetDescriptorEXT") && sd->real.GetDescriptorEXT)
             return (PFN_vkVoidFunction)stereo_GetDescriptorEXT;
         if (!strcmp(pName, "vkCmdBindDescriptorBuffersEXT") && sd->real.CmdBindDescriptorBuffersEXT)
