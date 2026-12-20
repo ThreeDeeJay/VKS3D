@@ -868,6 +868,16 @@ void stereo_populate_device_dispatch(StereoDevice *sd, VkInstance real_inst)
     L(CreateDescriptorPool); L(DestroyDescriptorPool);
     L(ResetDescriptorPool); L(AllocateDescriptorSets); L(FreeDescriptorSets);
     L(UpdateDescriptorSets);
+    L(CreateDescriptorUpdateTemplate);
+    L(DestroyDescriptorUpdateTemplate);
+    L(UpdateDescriptorSetWithTemplate);
+#ifdef VK_KHR_maintenance6
+    sd->real.CmdBindDescriptorSets2KHR =
+        (PFN_vkCmdBindDescriptorSets2KHR)g_real_giPA(real_inst, "vkCmdBindDescriptorSets2KHR");
+    if (!sd->real.CmdBindDescriptorSets2KHR)
+        sd->real.CmdBindDescriptorSets2KHR =
+            (PFN_vkCmdBindDescriptorSets2KHR)g_real_giPA(real_inst, "vkCmdBindDescriptorSets2");
+#endif
     L(CreateFramebuffer); L(DestroyFramebuffer);
     L(CreateRenderPass); L(DestroyRenderPass); L(GetRenderAreaGranularity);
     L(CreateCommandPool); L(DestroyCommandPool); L(ResetCommandPool);

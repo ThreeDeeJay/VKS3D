@@ -2185,6 +2185,82 @@ stereo_UpdateDescriptorSets(
         pDescriptorCopies);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CreateDescriptorUpdateTemplate(
+    VkDevice device,
+    const VkDescriptorUpdateTemplateCreateInfo *pCreateInfo,
+    const VkAllocationCallbacks *pAllocator,
+    VkDescriptorUpdateTemplate *pDescriptorUpdateTemplate)
+{
+    STEREO_LOG("CALLED stereo_CreateDescriptorUpdateTemplate");
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.CreateDescriptorUpdateTemplate)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    STEREO_LOG("DESC_TEMPLATE_CREATE type=%u setLayout=%p pipelineLayout=%p set=%u entries=%u",
+        pCreateInfo->templateType,
+        (void *)(uintptr_t)pCreateInfo->descriptorSetLayout,
+        (void *)(uintptr_t)pCreateInfo->pipelineLayout,
+        pCreateInfo->set,
+        pCreateInfo->descriptorUpdateEntryCount);
+    for (uint32_t i = 0; i < pCreateInfo->descriptorUpdateEntryCount; i++)
+    {
+        const VkDescriptorUpdateTemplateEntry *e = &pCreateInfo->pDescriptorUpdateEntries[i];
+        STEREO_LOG("DESC_TEMPLATE_ENTRY index=%u binding=%u arrayElement=%u count=%u type=%u offset=%zu stride=%zu",
+            i,
+            e->dstBinding,
+            e->dstArrayElement,
+            e->descriptorCount,
+            e->descriptorType,
+            e->offset,
+            e->stride);
+    }
+    VkResult result = sd->real.CreateDescriptorUpdateTemplate(
+        sd->real_device,
+        pCreateInfo,
+        pAllocator,
+        pDescriptorUpdateTemplate);
+    STEREO_LOG("DESC_TEMPLATE_CREATED result=%d template=%p",
+        result,
+        result == VK_SUCCESS ? (void *)(uintptr_t)*pDescriptorUpdateTemplate : NULL);
+    return result;
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_DestroyDescriptorUpdateTemplate(
+    VkDevice device,
+    VkDescriptorUpdateTemplate descriptorUpdateTemplate,
+    const VkAllocationCallbacks *pAllocator)
+{
+    STEREO_LOG("CALLED stereo_DestroyDescriptorUpdateTemplate template=%p",
+        (void *)(uintptr_t)descriptorUpdateTemplate);
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.DestroyDescriptorUpdateTemplate)
+        return;
+    sd->real.DestroyDescriptorUpdateTemplate(
+        sd->real_device,
+        descriptorUpdateTemplate,
+        pAllocator);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_UpdateDescriptorSetWithTemplate(
+    VkDevice device,
+    VkDescriptorSet descriptorSet,
+    VkDescriptorUpdateTemplate descriptorUpdateTemplate,
+    const void *pData)
+{
+    STEREO_LOG("CALLED stereo_UpdateDescriptorSetWithTemplate set=%p template=%p data=%p",
+        (void *)(uintptr_t)descriptorSet,
+        (void *)(uintptr_t)descriptorUpdateTemplate,
+        pData);
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd || !sd->real.UpdateDescriptorSetWithTemplate)
+        return;
+    sd->real.UpdateDescriptorSetWithTemplate(
+        sd->real_device,
+        descriptorSet,
+        descriptorUpdateTemplate,
+        pData);
+}
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindDescriptorSets(
     VkCommandBuffer commandBuffer,
@@ -2363,6 +2439,34 @@ stereo_CmdBindDescriptorSets(
         dynamicOffsetCount,
         pDynamicOffsets);
 }
+
+#ifdef VK_KHR_maintenance6
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorSets2KHR(
+    VkCommandBuffer commandBuffer,
+    const VkBindDescriptorSetsInfoKHR *pBindDescriptorSetsInfo)
+{
+    STEREO_LOG("CALLED stereo_CmdBindDescriptorSets2KHR cb=%p layout=%p firstSet=%u setCount=%u stageFlags=0x%X",
+        (void *)commandBuffer,
+        (void *)(uintptr_t)pBindDescriptorSetsInfo->layout,
+        pBindDescriptorSetsInfo->firstSet,
+        pBindDescriptorSetsInfo->descriptorSetCount,
+        pBindDescriptorSetsInfo->stageFlags);
+    for (uint32_t i = 0; i < pBindDescriptorSetsInfo->descriptorSetCount; i++)
+    {
+        STEREO_LOG("RT_DESC_SET2 cb=%p setIndex=%u set=%p",
+            (void *)commandBuffer,
+            pBindDescriptorSetsInfo->firstSet + i,
+            (void *)(uintptr_t)pBindDescriptorSetsInfo->pDescriptorSets[i]);
+    }
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.CmdBindDescriptorSets2KHR)
+        return;
+    sd->real.CmdBindDescriptorSets2KHR(
+        commandBuffer,
+        pBindDescriptorSetsInfo);
+}
+#endif
 
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindShadersEXT(

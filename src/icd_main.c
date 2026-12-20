@@ -384,8 +384,29 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdDrawIndexedIndirect);
     GDPA_WRAP("vkUpdateDescriptorSets",
               stereo_UpdateDescriptorSets);
+    GDPA_WRAP("vkCreateDescriptorUpdateTemplate",
+              stereo_CreateDescriptorUpdateTemplate);
+    GDPA_WRAP("vkDestroyDescriptorUpdateTemplate",
+              stereo_DestroyDescriptorUpdateTemplate);
+    GDPA_WRAP("vkUpdateDescriptorSetWithTemplate",
+              stereo_UpdateDescriptorSetWithTemplate);
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
+#ifdef VK_KHR_maintenance6
+    if (!strcmp(pName, "vkCmdBindDescriptorSets2KHR") ||
+        !strcmp(pName, "vkCmdBindDescriptorSets2"))
+    {
+        extern StereoDevice g_devices[];
+        extern uint32_t g_device_count;
+        for (uint32_t bi = 0; bi < g_device_count; bi++)
+        {
+            if (g_devices[bi].real_device == device &&
+                g_devices[bi].real.CmdBindDescriptorSets2KHR)
+                return (PFN_vkVoidFunction)stereo_CmdBindDescriptorSets2KHR;
+        }
+        return NULL;
+    }
+#endif
     GDPA_WRAP("vkCreateRenderPass",
               stereo_CreateRenderPass);
 #ifdef VK_KHR_create_renderpass2
