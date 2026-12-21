@@ -4785,13 +4785,6 @@ uint32_t var)
         return false;
     }
     const FsVariableInfo *v = &s->vars[vi];
-    STEREO_LOG(
-        "FS_BINDING_INFO var=%u type=%u storage=%u set=%u binding=%u",
-        v->id,
-        v->type,
-        v->storage,
-        v->set,
-        v->binding);
     if (v->storage != SpvStorageClassUniformConstant)
     {
         STEREO_LOG(
@@ -4801,39 +4794,45 @@ uint32_t var)
         return false;
     }
     bool has_image = false;
-    bool has_subpass_image = false;
+    bool stereo = false;
     for (uint32_t i = 0; i < s->n_img; ++i)
     {
         const FsImageInfo *img = &s->images[i];
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim == SpvDimSubpassData)
+        if (img->dim != SpvDim2D ||
+            img->arrayed ||
+            img->sampled != 1)
         {
-            has_subpass_image = true;
             STEREO_LOG(
-                "FS_BINDING_SUBPASS_ATTACHMENT var=%u image=%u stereo=1",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u sampled=%u reason=image_semantics",
                 var,
-                img->id);
+                img->id,
+                img->dim,
+                img->arrayed,
+                img->sampled);
             continue;
         }
+        stereo = true;
         STEREO_LOG(
-            "FS_BINDING_IMAGE_UNCONFIRMED var=%u image=%u dim=%u arrayed=%u sampled=%u reason=runtime_attachment_provenance_required",
+            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u dim=%u arrayed=%u sampled=%u stereo=1",
             var,
             img->id,
+            v->set,
+            v->binding,
             img->dim,
             img->arrayed,
             img->sampled);
     }
-    bool stereo = has_image && has_subpass_image;
+    stereo = stereo && has_image;
     STEREO_LOG(
-        "FS_BINDING_RESULT var=%u storage=%u set=%u binding=%u has_image=%u subpass=%u stereo=%u",
+        "FS_BINDING_RESULT var=%u storage=%u set=%u binding=%u has_image=%u stereo=%u",
         var,
         v->storage,
         v->set,
         v->binding,
         has_image,
-        has_subpass_image,
         stereo);
     return stereo;
 }
