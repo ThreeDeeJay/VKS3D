@@ -10745,7 +10745,7 @@ bool spirv_patch_stereo_fs(
                 ((image_arrayed && s.arrayed_layer_zero) ? 3u : 2u);
             if (!coord_vector_valid ||
                 coord_component_type != s.float_id ||
-                coord_component_count != expected_coord_count)
+                coord_component_count != (projected_dref ? 3u : 2u))
             {
                 STEREO_LOG(
                     "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed=%u layer_zero=%u",
