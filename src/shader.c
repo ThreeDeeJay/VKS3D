@@ -4792,89 +4792,48 @@ uint32_t var)
         v->storage,
         v->set,
         v->binding);
-    STEREO_LOG(
-        "FS_BINDING_TYPE var=%u "
-        "storage=%u "
-        "type=%u "
-        "sampledImage=%u "
-        "n_img=%u",
-        v->id,
-        v->storage,
-        v->type,
-        s->n_img);
-    /*
-     * Input attachments are framebuffer attachments.
-     */
-    if (v->storage == SpvStorageClassInput)
+    if (v->storage != SpvStorageClassUniformConstant)
     {
         STEREO_LOG(
-            "FS_BINDING_INPUT_ATTACHMENT var=%u stereo=1",
-            var);
-        return true;
-    }
-    /*
-     * Deferred rendering attachments:
-     *
-     * set 0 binding 0 = depth/position
-     * set 0 binding 1 = normal
-     * set 0 binding 2 = albedo
-     * set 0 binding 3 = specular
-     * set 0 binding 4 = SSAO/deferred intermediate
-     *
-     * Existing array textures are material resources, not stereo
-     * render targets. Never append ViewIndex to their layer coordinates.
-     */
-    if (v->storage != SpvStorageClassUniformConstant ||
-        v->binding > 4)
-    {
-        STEREO_LOG(
-            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u reason=descriptor_layout",
+            "FS_BINDING_SKIP_STEREO var=%u storage=%u reason=not_descriptor",
             var,
-            v->set,
-            v->binding,
             v->storage);
         return false;
     }
     bool has_image = false;
-    bool stereo = false;
+    bool has_subpass_image = false;
     for (uint32_t i = 0; i < s->n_img; ++i)
     {
         const FsImageInfo *img = &s->images[i];
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D)
+        if (img->dim == SpvDimSubpassData)
         {
+            has_subpass_image = true;
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
+                "FS_BINDING_SUBPASS_ATTACHMENT var=%u image=%u stereo=1",
                 var,
-                img->id,
-                img->dim,
-                img->arrayed);
-            return false;
+                img->id);
+            continue;
         }
-        stereo = true;
         STEREO_LOG(
-            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
+            "FS_BINDING_IMAGE_UNCONFIRMED var=%u image=%u dim=%u arrayed=%u sampled=%u reason=runtime_attachment_provenance_required",
             var,
             img->id,
-            v->set,
-            v->binding,
+            img->dim,
             img->arrayed,
-            img->patchable);
+            img->sampled);
     }
-    stereo = stereo && has_image;
+    bool stereo = has_image && has_subpass_image;
     STEREO_LOG(
-        "FS_BINDING_RESULT "
-        "var=%u "
-        "storage=%u "
-        "set=%u "
-        "binding=%u "
-        "stereo=%u",
+        "FS_BINDING_RESULT var=%u storage=%u set=%u binding=%u has_image=%u subpass=%u stereo=%u",
         var,
         v->storage,
         v->set,
         v->binding,
+        has_image,
+        has_subpass_image,
         stereo);
     return stereo;
 }

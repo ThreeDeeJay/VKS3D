@@ -1621,7 +1621,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         {
             depth_matches++;
             needs_upgrade = true;
-            swapchain_match = true;
+            depth_match = true;
         }
     }
     for (uint32_t i = 0; i < sd->intercepted_color_count; i++)
@@ -1630,7 +1630,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         {
             color_matches++;
             needs_upgrade = true;
-            swapchain_match = true;
+            color_match = true;
         }
     }
     for (uint32_t i = 0; i < sd->intercepted_storage_count; i++)
@@ -1645,9 +1645,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
     {
         if (sd->upgraded_images[i] == pCreateInfo->image)
         {
-            color_matches++;
             needs_upgrade = true;
-            swapchain_match = true;
         }
     }
     if (!needs_upgrade &&
