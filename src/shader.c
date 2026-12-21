@@ -4597,6 +4597,7 @@ typedef struct
     uint32_t ptr_int_in_id;
     uint32_t vi_var_id;
     bool     has_mv_cap;
+    bool     arrayed_layer_zero;
     //Entry point information
     size_t ep_word;
     size_t fn_word;
@@ -4767,9 +4768,179 @@ fs_dec_index(
 }
 
 /*
- * Returns true only for descriptors backed by upgraded stereo render
- * targets. Material textures, lookup tables and other resources remain
- * regular sampler2D objects.
+ * Verify that location-0 vec3 varyings carry a constant-zero third component
+ * from the vertex stage into the fragment stage. This is the safe signal for
+ * treating a sampled 2D-array descriptor as a stereo render target: the
+ * application's layer coordinate is unused and can be replaced by ViewIndex.
+ */
+static bool
+fs_arrayed_layer_is_zero_from_vs(
+const uint32_t *fs,
+size_t fs_words,
+const uint32_t *vs,
+size_t vs_words)
+{
+    if (!fs || !vs || fs_words < 5 || vs_words < 5 ||
+        fs[0] != SPIRV_MAGIC || vs[0] != SPIRV_MAGIC)
+        return false;
+    uint32_t fs_bound = fs[3];
+    uint32_t vs_bound = vs[3];
+    if (!fs_bound || !vs_bound || fs_bound > 1048576 || vs_bound > 1048576)
+        return false;
+    uint32_t *fs_ptr = calloc(fs_bound, sizeof(uint32_t));
+    uint32_t *fs_storage = calloc(fs_bound, sizeof(uint32_t));
+    uint32_t *fs_location = malloc(fs_bound * sizeof(uint32_t));
+    uint32_t *fs_struct_member = calloc(fs_bound, sizeof(uint32_t));
+    uint32_t *fs_vec_count = calloc(fs_bound, sizeof(uint32_t));
+    uint32_t *vs_ptr = calloc(vs_bound, sizeof(uint32_t));
+    uint32_t *vs_var_type = calloc(vs_bound, sizeof(uint32_t));
+    uint32_t *vs_storage = calloc(vs_bound, sizeof(uint32_t));
+    uint32_t *vs_location = malloc(vs_bound * sizeof(uint32_t));
+    uint32_t *vs_struct_member = calloc(vs_bound, sizeof(uint32_t));
+    uint32_t *vs_vec_count = calloc(vs_bound, sizeof(uint32_t));
+    uint8_t *vs_zero = calloc(vs_bound, 1);
+    if (!fs_ptr || !fs_storage || !fs_location || !fs_struct_member ||
+        !fs_vec_count || !vs_ptr || !vs_var_type || !vs_storage || !vs_location ||
+        !vs_struct_member || !vs_vec_count || !vs_zero)
+        goto done;
+    for (uint32_t i = 0; i < fs_bound; ++i)
+        fs_location[i] = ~0u;
+    for (uint32_t i = 0; i < vs_bound; ++i)
+        vs_location[i] = ~0u;
+    for (size_t i = 5; i < fs_words;)
+    {
+        uint32_t wc = fs[i] >> 16;
+        uint32_t op = fs[i] & 0xffffu;
+        if (!wc || i + wc > fs_words) break;
+        if (op == SpvOpTypePointer && wc >= 4 && fs[i + 1] < fs_bound)
+            fs_ptr[fs[i + 1]] = fs[i + 3];
+        else if (op == SpvOpTypeStruct && wc >= 3 && fs[i + 1] < fs_bound)
+            fs_struct_member[fs[i + 1]] = fs[i + 2];
+        else if (op == SpvOpTypeVector && wc >= 4 && fs[i + 1] < fs_bound)
+            fs_vec_count[fs[i + 1]] = fs[i + 3];
+        else if (op == SpvOpVariable && wc >= 4 && fs[i + 2] < fs_bound)
+        {
+            fs_storage[fs[i + 2]] = fs[i + 3];
+            if (fs[i + 3] == SpvStorageClassInput && fs_ptr[fs[i + 1]] < fs_bound &&
+                fs_vec_count[fs_struct_member[fs_ptr[fs[i + 1]]]] == 3)
+                fs_vec_count[fs[i + 2]] = 3;
+        }
+        else if (op == SpvOpDecorate && wc >= 4 && fs[i + 1] < fs_bound &&
+                 fs[i + 2] == SpvDecorationLocation)
+            fs_location[fs[i + 1]] = fs[i + 3];
+        i += wc;
+    }
+    bool fs_has_location0_vec3 = false;
+    for (uint32_t id = 0; id < fs_bound; ++id)
+        if (fs_storage[id] == SpvStorageClassInput && fs_location[id] == 0 && fs_vec_count[id] == 3)
+            fs_has_location0_vec3 = true;
+    if (!fs_has_location0_vec3) goto done;
+    for (size_t i = 5; i < vs_words;)
+    {
+        uint32_t wc = vs[i] >> 16;
+        uint32_t op = vs[i] & 0xffffu;
+        if (!wc || i + wc > vs_words) break;
+        if (op == SpvOpTypePointer && wc >= 4 && vs[i + 1] < vs_bound)
+            vs_ptr[vs[i + 1]] = vs[i + 3];
+        else if (op == SpvOpTypeStruct && wc >= 3 && vs[i + 1] < vs_bound)
+            vs_struct_member[vs[i + 1]] = vs[i + 2];
+        else if (op == SpvOpTypeVector && wc >= 4 && vs[i + 1] < vs_bound)
+            vs_vec_count[vs[i + 1]] = vs[i + 3];
+        else if (op == SpvOpVariable && wc >= 4 && vs[i + 2] < vs_bound)
+        {
+            vs_var_type[vs[i + 2]] = vs[i + 1];
+            vs_storage[vs[i + 2]] = vs[i + 3];
+        }
+        else if (op == SpvOpDecorate && wc >= 4 && vs[i + 1] < vs_bound &&
+                 vs[i + 2] == SpvDecorationLocation)
+            vs_location[vs[i + 1]] = vs[i + 3];
+        else if (op == SpvOpConstant && wc >= 4 && vs[i + 2] < vs_bound && vs[i + 3] == 0)
+            vs_zero[vs[i + 2]] = 1;
+        i += wc;
+    }
+    bool vs_location0_vec3 = false;
+    for (uint32_t id = 0; id < vs_bound; ++id)
+    {
+        if (vs_storage[id] != SpvStorageClassOutput || vs_location[id] != 0)
+            continue;
+        uint32_t pointer_type = vs_var_type[id];
+        uint32_t struct_id = pointer_type < vs_bound ? vs_ptr[pointer_type] : 0;
+        if (struct_id >= vs_bound || !vs_struct_member[struct_id])
+            continue;
+        for (size_t ti = 5; ti < vs_words;)
+        {
+            uint32_t tw = vs[ti] >> 16;
+            uint32_t to = vs[ti] & 0xffffu;
+            if (!tw || ti + tw > vs_words) break;
+            if (to == SpvOpTypeStruct && tw >= 3 && vs[ti + 1] == struct_id)
+            {
+                uint32_t member_type = vs[ti + 2];
+                if (member_type < vs_bound && vs_vec_count[member_type] == 3)
+                    vs_location0_vec3 = true;
+                break;
+            }
+            ti += tw;
+        }
+        if (!vs_location0_vec3) continue;
+        bool saw_store = false;
+        bool all_zero = true;
+        for (size_t ai = 5; ai < vs_words;)
+        {
+            uint32_t aw = vs[ai] >> 16;
+            uint32_t ao = vs[ai] & 0xffffu;
+            if (!aw || ai + aw > vs_words) break;
+            if (ao == SpvOpAccessChain && aw >= 5 && vs[ai + 3] == id &&
+                vs[ai + aw - 1] < vs_bound && vs_zero[vs[ai + aw - 1]])
+            {
+                uint32_t ptr_id = vs[ai + 2];
+                for (size_t si = 5; si < vs_words;)
+                {
+                    uint32_t sw = vs[si] >> 16;
+                    uint32_t so = vs[si] & 0xffffu;
+                    if (!sw || si + sw > vs_words) break;
+                    if (so == SpvOpStore && sw >= 3 && vs[si + 1] == ptr_id)
+                    {
+                        saw_store = true;
+                        uint32_t value_id = vs[si + 2];
+                        bool value_zero = false;
+                        for (size_t ci = 5; ci < vs_words;)
+                        {
+                            uint32_t cw = vs[ci] >> 16;
+                            uint32_t co = vs[ci] & 0xffffu;
+                            if (!cw || ci + cw > vs_words) break;
+                            if (co == SpvOpCompositeConstruct && cw >= 6 &&
+                                vs[ci + 2] == value_id && vs_zero[vs[ci + cw - 1]])
+                                value_zero = true;
+                            ci += cw;
+                        }
+                        if (!value_zero) all_zero = false;
+                    }
+                    si += sw;
+                }
+            }
+            ai += aw;
+        }
+        if (saw_store && all_zero)
+        {
+            STEREO_LOG("FS_ARRAYED_LAYER_ZERO location=0 vs_output=%u verified=1", id);
+            goto yes;
+        }
+    }
+    goto done;
+yes:
+    free(fs_ptr); free(fs_storage); free(fs_location); free(fs_struct_member); free(fs_vec_count);
+    free(vs_ptr); free(vs_var_type); free(vs_storage); free(vs_location); free(vs_struct_member); free(vs_vec_count); free(vs_zero);
+    return true;
+done:
+    free(fs_ptr); free(fs_storage); free(fs_location); free(fs_struct_member); free(fs_vec_count);
+    free(vs_ptr); free(vs_var_type); free(vs_storage); free(vs_location); free(vs_struct_member); free(vs_vec_count); free(vs_zero);
+    return false;
+}
+
+/*
+ * Returns true only for descriptors whose image semantics are compatible
+ * with stereo sampling. Arrayed images additionally require a proven
+ * constant-zero layer coordinate from the paired vertex shader.
  */
 static bool
 fs_binding_is_stereo_attachment(
@@ -7765,6 +7936,7 @@ fs_type_is_input_attachment(
 
 bool spirv_patch_stereo_fs(
     const uint32_t *in, size_t in_c,
+    const uint32_t *vs_spv, size_t vs_words,
     uint32_t **out, size_t *out_c)
 {
     STEREO_LOG("CALLED spirv_patch_stereo_fs");
@@ -7780,6 +7952,8 @@ bool spirv_patch_stereo_fs(
         in_c);
     FsScan s;
     fs_prescan(&s, in, in_c);
+    s.arrayed_layer_zero = fs_arrayed_layer_is_zero_from_vs(in, in_c, vs_spv, vs_words);
+    STEREO_LOG("FS_ARRAYED_LAYER_GATE hash=%016llx verified=%u",(unsigned long long)h,s.arrayed_layer_zero);
     if (s.n_img == 0 || !s.float_id)
     {
         STEREO_LOG(
@@ -14094,9 +14268,11 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         bool vs_pure_quad = false;
         bool vs_uv_quad = false;
         bool vs_matrix_ops = false;
+        StereoShaderCache *pipeline_vs_cache = NULL;
         if (has_vs && vs_stage != ~0u) {
             StereoShaderCache vs_inline_tmp;
             StereoShaderCache *vs_cache = stereo_stage_spv(sd,&ci->pStages[vs_stage],&vs_inline_tmp);
+            pipeline_vs_cache = vs_cache;
             if (vs_cache) {
                 SpvMod vm = {0};
                 vm.words = vs_cache->spv;
@@ -14719,6 +14895,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             bool fs_patched = spirv_patch_stereo_fs(
                 fs_cache->spv,
                 fs_cache->words,
+                pipeline_vs_cache ? pipeline_vs_cache->spv : NULL,
+                pipeline_vs_cache ? pipeline_vs_cache->words : 0,
                 &patched,
                 &pc2);
             STEREO_LOG("FS_ATTEMPT_RESULT p=%u ok=%u",(unsigned)p,fs_patched);
@@ -16297,6 +16475,8 @@ stereo_CreateShadersEXT(
             ok = spirv_patch_stereo_fs(
                 in,
                 in_words,
+                NULL,
+                0,
                 &patched,
                 &out_words);
         }
