@@ -5059,7 +5059,7 @@ static uint32_t fs_result_type_of(FsScan *s,
     {
         uint32_t wc = in[i] >> 16;
         uint32_t op = in[i] & 0xffff;
-        if (!wc || i + wc > in_c)
+        if (!wc)
             break;
         if ((op == SpvOpCompositeConstruct ||
              op == SpvOpConstant ||
@@ -5071,19 +5071,7 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpCopyObject ||
              op == SpvOpBitcast ||
              op == SpvOpPhi ||
-             op == SpvOpImageFetch ||
-             op == SpvOpFAdd ||
-             op == SpvOpFSub ||
-             op == SpvOpFMul ||
-             op == SpvOpFDiv ||
-             op == SpvOpFRem ||
-             op == SpvOpFMod ||
-             op == SpvOpVectorTimesScalar ||
-             op == SpvOpVectorTimesMatrix ||
-             op == SpvOpMatrixTimesVector ||
-             op == SpvOpMatrixTimesMatrix ||
-             op == SpvOpSelect ||
-             op == SpvOpExtInst) &&
+             op == SpvOpImageFetch) &&
             wc >= 3 &&
             in[i + 2] == result_id)
         {
