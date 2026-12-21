@@ -11652,6 +11652,13 @@ bool spirv_patch_stereo_fs(
                 descriptor_var,
                 (vi >= 0) ? s.vars[vi].set : 0xffffffffu,
                 (vi >= 0) ? s.vars[vi].binding : 0xffffffffu);
+            if (in[i+3] == 47)
+            {
+                STEREO_LOG(
+                    "FS_TRACE_IMAGE47 result=%u coord=%u",
+                    in[i+2],
+                    coord_id);
+            }
             bool image_type_rewritten = false;
             uint32_t fetch_image_type = 0;
             uint32_t fetch_def_opcode = 0;
@@ -11715,6 +11722,7 @@ bool spirv_patch_stereo_fs(
                 "imageType=%u",
                 in[i+3],
                 fetch_image_type);
+            bool fetch_stereo_attachment = fs_binding_is_stereo_attachment(&s, descriptor_var);
             uint32_t descriptor_image_type = (vi >= 0) ? fs_descriptor_image_type(in, in_c, s.vars[vi].type) : 0;
             STEREO_LOG(
                 "FS_FETCH_DESCRIPTOR_IMAGE_TYPE image=%u descriptor=%u originalType=%u",
@@ -11750,6 +11758,20 @@ bool spirv_patch_stereo_fs(
                     s.images[img].id,
                     s.images[img].replacement_type);
                 break;
+            }
+            if (!fetch_stereo_attachment && !image_type_rewritten)
+            {
+                STEREO_LOG(
+                    "FS_FETCH_SKIP_MONO image=%u descriptor=%u binding_not_stereo",
+                    in[i+3],
+                    descriptor_var);
+                sb_push_n(&ob, &in[i], wc);
+                if (in[i + 1] < id_bound)
+                {
+                    emitted_type[in[i + 1]] = true;
+                }
+                i += wc;
+                continue;
             }
             if (!image_type_rewritten)
             {
