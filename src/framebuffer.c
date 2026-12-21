@@ -263,10 +263,33 @@ stereo_GetDescriptorEXT(
         layout = imageInfo->imageLayout;
     }
     bool upgraded = view != VK_NULL_HANDLE && stereo_descriptor_view_is_upgraded(sd, view);
-    STEREO_LOG("DESC_BUFFER_GET type=%u size=%zu view=%p layout=%u upgraded=%u output=%p",
-        pDescriptorInfo ? (unsigned)pDescriptorInfo->type : UINT32_MAX,
-        dataSize, (void *)(uintptr_t)view, (unsigned)layout, (unsigned)upgraded, pDescriptor);
     sd->real.GetDescriptorEXT(sd->real_device, pDescriptorInfo, dataSize, pDescriptor);
+    uint64_t descriptor_hash = 1469598103934665603ull;
+    const uint8_t *descriptor_bytes = (const uint8_t *)pDescriptor;
+    if (descriptor_bytes)
+        for (size_t i = 0; i < dataSize; i++)
+        {
+            descriptor_hash ^= descriptor_bytes[i];
+            descriptor_hash *= 1099511628211ull;
+        }
+    uint64_t descriptor_word0 = 0;
+    uint64_t descriptor_word1 = 0;
+    if (descriptor_bytes && dataSize >= sizeof(descriptor_word0))
+        memcpy(&descriptor_word0, descriptor_bytes, sizeof(descriptor_word0));
+    else if (descriptor_bytes && dataSize)
+        memcpy(&descriptor_word0, descriptor_bytes, dataSize);
+    if (descriptor_bytes && dataSize > sizeof(descriptor_word0))
+    {
+        size_t copy_size = dataSize - sizeof(descriptor_word0);
+        if (copy_size > sizeof(descriptor_word1)) copy_size = sizeof(descriptor_word1);
+        memcpy(&descriptor_word1, descriptor_bytes + sizeof(descriptor_word0), copy_size);
+    }
+    STEREO_LOG("DESC_BUFFER_GET type=%u size=%zu view=%p layout=%u upgraded=%u output=%p hash=%016llx bytes=%016llx%016llx",
+        pDescriptorInfo ? (unsigned)pDescriptorInfo->type : UINT32_MAX,
+        dataSize, (void *)(uintptr_t)view, (unsigned)layout, (unsigned)upgraded, pDescriptor,
+        (unsigned long long)descriptor_hash,
+        (unsigned long long)descriptor_word1,
+        (unsigned long long)descriptor_word0);
 }
 
 VKAPI_ATTR void VKAPI_CALL
