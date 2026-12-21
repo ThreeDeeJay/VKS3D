@@ -5042,7 +5042,14 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpMatrixTimesVector ||
              op == SpvOpMatrixTimesMatrix ||
              op == SpvOpSelect ||
-             op == SpvOpExtInst) &&
+             op == SpvOpExtInst ||
+             op == SpvOpConvertFToS ||
+             op == SpvOpConvertFToU ||
+             op == SpvOpConvertSToF ||
+             op == SpvOpConvertUToF ||
+             op == SpvOpUConvert ||
+             op == SpvOpSConvert ||
+             op == SpvOpFConvert) &&
             wc >= 3 &&
             in[i + 2] == result_id)
         {
