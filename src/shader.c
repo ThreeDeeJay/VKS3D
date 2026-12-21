@@ -10592,7 +10592,6 @@ bool spirv_patch_stereo_fs(
                 descriptor_var,
                 in[i+2]);
             int image_dim = -1;
-            bool image_arrayed = false;
             int image_idx = -1;
             uint32_t loaded_image_type = 0;
             for (size_t scan = 5; scan < in_c;)
@@ -10638,7 +10637,6 @@ bool spirv_patch_stereo_fs(
                 if (sop == SpvOpTypeImage && sw >= 9 && in[scan + 1] == image_type_id)
                 {
                     image_dim = (int)in[scan + 3];
-                    image_arrayed = in[scan + 5] != 0;
                     break;
                 }
                 scan += sw;
@@ -10722,22 +10720,26 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
-            uint32_t expected_coord_count = projected_dref ? 3u :
-                ((image_arrayed && s.arrayed_layer_zero) ? 3u : 2u);
+            bool arrayed_layer_coord =
+                !projected_dref &&
+                image_idx >= 0 &&
+                s.images[image_idx].arrayed &&
+                s.arrayed_layer_zero;
+            uint32_t expected_coord_count =
+                (projected_dref || arrayed_layer_coord) ? 3u : 2u;
             if (!coord_vector_valid ||
                 coord_component_type != s.float_id ||
                 coord_component_count != (projected_dref ? 3u : 2u))
             {
                 STEREO_LOG(
-                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed=%u layer_zero=%u",
+                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed_layer=%u",
                     coord_id,
                     coord_type,
                     coord_component_type,
                     coord_component_count,
                     expected_coord_count,
                     projected_dref,
-                    image_arrayed,
-                    s.arrayed_layer_zero);
+                    arrayed_layer_coord);
                 sb_push_n(&ob, &in[i], wc);
                 if (in[i + 1] < id_bound)
                 {
