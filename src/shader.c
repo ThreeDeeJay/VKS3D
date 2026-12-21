@@ -10710,14 +10710,12 @@ bool spirv_patch_stereo_fs(
                 coord_component_count != expected_coord_count)
             {
                 STEREO_LOG(
-                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed_layer=%u",
+                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u projected=%u",
                     coord_id,
                     coord_type,
                     coord_component_type,
                     coord_component_count,
-                    expected_coord_count,
-                    projected_dref,
-                    arrayed_layer_coord);
+                    projected_dref);
                 sb_push_n(&ob, &in[i], wc);
                 if (in[i + 1] < id_bound)
                 {
