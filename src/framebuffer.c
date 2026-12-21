@@ -112,11 +112,6 @@ stereo_FreeCommandBuffers(
             else
                 j++;
         }
-        for (uint32_t j = 0; j < sd->desc_command_buffer_count; )
-        {
-            if (sd->desc_command_buffers[j].cb == cb) sd->desc_command_buffers[j] = sd->desc_command_buffers[--sd->desc_command_buffer_count];
-            else j++;
-        }
         STEREO_LOG("CMD_BUFFER_FREE cb=%p pool=%p", (void *)cb, (void *)(uintptr_t)commandPool);
     }
     stereo_mutex_unlock(&sd->lock);
@@ -146,11 +141,6 @@ stereo_DestroyCommandPool(
                 else
                     j++;
             }
-            for (uint32_t j = 0; j < sd->desc_command_buffer_count; )
-            {
-                if (sd->desc_command_buffers[j].cb == cb) sd->desc_command_buffers[j] = sd->desc_command_buffers[--sd->desc_command_buffer_count];
-                else j++;
-            }
             STEREO_LOG("CMD_BUFFER_POOL_DESTROY cb=%p pool=%p", (void *)cb, (void *)(uintptr_t)commandPool);
         }
         else
@@ -160,154 +150,6 @@ stereo_DestroyCommandPool(
 }
 
 
-static StereoDescBufferTrack *
-stereo_desc_find_buffer(StereoDevice *sd, VkBuffer buffer)
-{
-    for (uint32_t i = 0; i < sd->desc_buffer_count; i++)
-        if (sd->desc_buffers[i].buffer == buffer) return &sd->desc_buffers[i];
-    return NULL;
-}
-
-static StereoDescMemoryTrack *
-stereo_desc_find_memory(StereoDevice *sd, VkDeviceMemory memory)
-{
-    for (uint32_t i = 0; i < sd->desc_memory_count; i++)
-        if (sd->desc_memories[i].memory == memory) return &sd->desc_memories[i];
-    return NULL;
-}
-
-#ifdef VK_EXT_descriptor_buffer
-static StereoDescCommandBufferTrack *
-stereo_desc_find_command_buffer(StereoDevice *sd, VkCommandBuffer cb, bool create)
-{
-    for (uint32_t i = 0; i < sd->desc_command_buffer_count; i++)
-        if (sd->desc_command_buffers[i].cb == cb) return &sd->desc_command_buffers[i];
-    if (!create || sd->desc_command_buffer_count >= MAX_DESC_CB_BUFFER_BIND_TRACK) return NULL;
-    StereoDescCommandBufferTrack *track = &sd->desc_command_buffers[sd->desc_command_buffer_count++];
-    memset(track, 0, sizeof(*track));
-    track->cb = cb;
-    return track;
-}
-
-static VkDescriptorSetLayout
-stereo_desc_pipeline_set_layout(StereoDevice *sd, VkPipelineLayout layout, uint32_t set)
-{
-    for (uint32_t i = 0; i < sd->desc_pipeline_layout_set_count; i++)
-        if (sd->desc_pipeline_layout_sets[i].layout == layout && sd->desc_pipeline_layout_sets[i].set == set)
-            return sd->desc_pipeline_layout_sets[i].descriptor_layout;
-    return VK_NULL_HANDLE;
-}
-
-static VkDeviceSize
-stereo_desc_layout_size(StereoDevice *sd, VkDescriptorSetLayout layout)
-{
-    for (uint32_t i = 0; i < sd->desc_layout_count; i++)
-        if (sd->desc_layouts[i].layout == layout) return sd->desc_layouts[i].size;
-    return 0;
-}
-
-static uint32_t
-stereo_desc_binding_for_offset(StereoDevice *sd, VkDescriptorSetLayout layout, VkDeviceSize offset)
-{
-    VkDeviceSize best_offset = 0;
-    uint32_t best_binding = UINT32_MAX;
-    for (uint32_t i = 0; i < sd->desc_binding_offset_count; i++)
-    {
-        StereoDescBindingOffsetTrack *entry = &sd->desc_binding_offsets[i];
-        if (entry->layout == layout && entry->offset <= offset && (best_binding == UINT32_MAX || entry->offset >= best_offset))
-        {
-            best_offset = entry->offset;
-            best_binding = entry->binding;
-        }
-    }
-    return best_binding;
-}
-
-static void
-stereo_desc_scan_set(StereoDevice *sd, VkCommandBuffer cb, VkPipelineLayout pipeline_layout, uint32_t set, uint32_t buffer_index, VkDeviceSize set_offset)
-{
-    if (buffer_index >= MAX_DESC_CB_BUFFER_BINDINGS) return;
-    stereo_mutex_lock(&sd->lock);
-    StereoDescCommandBufferTrack *cb_track = stereo_desc_find_command_buffer(sd, cb, false);
-    if (!cb_track || buffer_index >= cb_track->count || !(cb_track->usages[buffer_index] & VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT)) { stereo_mutex_unlock(&sd->lock); return; }
-    VkDescriptorSetLayout descriptor_layout = stereo_desc_pipeline_set_layout(sd, pipeline_layout, set);
-    VkDeviceSize layout_size = stereo_desc_layout_size(sd, descriptor_layout);
-    if (descriptor_layout == VK_NULL_HANDLE || !layout_size) { stereo_mutex_unlock(&sd->lock); return; }
-    VkDeviceAddress address = cb_track->addresses[buffer_index];
-    StereoDescBufferTrack *buffer = NULL;
-    VkDeviceSize buffer_offset = 0;
-    for (uint32_t i = 0; i < sd->desc_buffer_count; i++)
-    {
-        StereoDescBufferTrack *candidate = &sd->desc_buffers[i];
-        if (!candidate->address || address < candidate->address || address - candidate->address >= candidate->size) continue;
-        VkDeviceSize base = address - candidate->address;
-        if (set_offset > candidate->size - base || layout_size > candidate->size - base - set_offset) continue;
-        buffer = candidate;
-        buffer_offset = base + set_offset;
-        break;
-    }
-    if (!buffer || !buffer->memory) { stereo_mutex_unlock(&sd->lock); return; }
-    StereoDescMemoryTrack *memory = stereo_desc_find_memory(sd, buffer->memory);
-    if (!memory || !memory->mapped || buffer->memory_offset + buffer_offset < memory->map_offset) { stereo_mutex_unlock(&sd->lock); return; }
-    VkDeviceSize map_delta = buffer->memory_offset + buffer_offset - memory->map_offset;
-    if (map_delta > memory->map_size || layout_size > memory->map_size - map_delta || layout_size > (VkDeviceSize)SIZE_MAX) { stereo_mutex_unlock(&sd->lock); return; }
-    const uint8_t *set_data = (const uint8_t *)memory->mapped + (size_t)map_delta;
-    uint32_t matches = 0;
-    int32_t heads[2048];
-    int32_t next[MAX_DESC_BLOB_TRACK];
-    uint32_t keys[2048];
-    for (uint32_t i = 0; i < 2048; i++) heads[i] = -1;
-    for (uint32_t b = 0; b < sd->desc_blob_count; b++)
-    {
-        StereoDescBlobTrack *blob = &sd->desc_blobs[b];
-        next[b] = -1;
-        if (blob->size != 4) continue;
-        uint32_t key;
-        memcpy(&key, blob->bytes, sizeof(key));
-        uint32_t slot = (key * 2654435761u) & 2047u;
-        while (heads[slot] >= 0 && keys[slot] != key) slot = (slot + 1) & 2047u;
-        if (heads[slot] < 0) keys[slot] = key;
-        next[b] = heads[slot];
-        heads[slot] = (int32_t)b;
-    }
-    if (layout_size >= 4)
-        for (VkDeviceSize pos = 0; pos <= layout_size - 4 && matches < 64; pos += 4)
-        {
-            uint32_t key;
-            memcpy(&key, set_data + (size_t)pos, sizeof(key));
-            uint32_t slot = (key * 2654435761u) & 2047u;
-            while (heads[slot] >= 0 && keys[slot] != key) slot = (slot + 1) & 2047u;
-            if (heads[slot] >= 0)
-                for (int32_t b = heads[slot]; b >= 0 && matches < 64; b = next[b])
-                {
-                    StereoDescBlobTrack *blob = &sd->desc_blobs[b];
-                    uint32_t binding = stereo_desc_binding_for_offset(sd, descriptor_layout, pos);
-                    STEREO_LOG("DESC_BUFFER_MATCH cb=%p set=%u bufferIndex=%u buffer=%p setOffset=%016llx descriptorOffset=%016llx binding=%u type=%u view=%p hash=%016llx",
-                        (void *)cb, set, buffer_index, (void *)(uintptr_t)buffer->buffer,
-                        (unsigned long long)set_offset, (unsigned long long)pos, binding,
-                        (unsigned)blob->type, (void *)(uintptr_t)blob->view, (unsigned long long)blob->hash);
-                    matches++;
-                }
-        }
-    for (uint32_t b = 0; b < sd->desc_blob_count && matches < 64; b++)
-    {
-        StereoDescBlobTrack *blob = &sd->desc_blobs[b];
-        if (blob->size <= 4 || blob->size > sizeof(blob->bytes) || blob->size > layout_size) continue;
-        for (VkDeviceSize pos = 0; pos <= layout_size - blob->size && matches < 64; pos++)
-            if (memcmp(set_data + (size_t)pos, blob->bytes, blob->size) == 0)
-            {
-                uint32_t binding = stereo_desc_binding_for_offset(sd, descriptor_layout, pos);
-                STEREO_LOG("DESC_BUFFER_MATCH cb=%p set=%u bufferIndex=%u buffer=%p setOffset=%016llx descriptorOffset=%016llx binding=%u type=%u view=%p hash=%016llx",
-                    (void *)cb, set, buffer_index, (void *)(uintptr_t)buffer->buffer,
-                    (unsigned long long)set_offset, (unsigned long long)pos, binding,
-                    (unsigned)blob->type, (void *)(uintptr_t)blob->view, (unsigned long long)blob->hash);
-                matches++;
-            }
-    }
-    stereo_mutex_unlock(&sd->lock);
-}
-#endif
-
 VKAPI_ATTR VkResult VKAPI_CALL
 stereo_CreateBuffer(VkDevice device, const VkBufferCreateInfo *ci, const VkAllocationCallbacks *allocator, VkBuffer *out)
 {
@@ -315,14 +157,7 @@ stereo_CreateBuffer(VkDevice device, const VkBufferCreateInfo *ci, const VkAlloc
     if (!sd || !sd->real.CreateBuffer) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = sd->real.CreateBuffer(sd->real_device, ci, allocator, out);
     if (r == VK_SUCCESS && ci && out)
-    {
-        stereo_mutex_lock(&sd->lock);
-        StereoDescBufferTrack *track = stereo_desc_find_buffer(sd, *out);
-        if (!track && sd->desc_buffer_count < MAX_DESC_BUFFER_TRACK) track = &sd->desc_buffers[sd->desc_buffer_count++];
-        if (track) { memset(track, 0, sizeof(*track)); track->buffer = *out; track->size = ci->size; track->usage = ci->usage; }
-        stereo_mutex_unlock(&sd->lock);
         STEREO_LOG("DESC_MEM_BUFFER_CREATE buffer=%p size=%016llx usage=0x%llx flags=0x%x", (void *)(uintptr_t)*out, (unsigned long long)ci->size, (unsigned long long)ci->usage, ci->flags);
-    }
     return r;
 }
 
@@ -332,10 +167,6 @@ stereo_DestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbac
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.DestroyBuffer) return;
     STEREO_LOG("DESC_MEM_BUFFER_DESTROY buffer=%p", (void *)(uintptr_t)buffer);
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->desc_buffer_count; i++)
-        if (sd->desc_buffers[i].buffer == buffer) { sd->desc_buffers[i] = sd->desc_buffers[--sd->desc_buffer_count]; break; }
-    stereo_mutex_unlock(&sd->lock);
     sd->real.DestroyBuffer(sd->real_device, buffer, allocator);
 }
 
@@ -346,13 +177,7 @@ stereo_BindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
     if (!sd || !sd->real.BindBufferMemory) return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = sd->real.BindBufferMemory(sd->real_device, buffer, memory, offset);
     if (r == VK_SUCCESS)
-    {
-        stereo_mutex_lock(&sd->lock);
-        StereoDescBufferTrack *track = stereo_desc_find_buffer(sd, buffer);
-        if (track) { track->memory = memory; track->memory_offset = offset; }
-        stereo_mutex_unlock(&sd->lock);
         STEREO_LOG("DESC_MEM_BUFFER_BIND buffer=%p memory=%p offset=%016llx", (void *)(uintptr_t)buffer, (void *)(uintptr_t)memory, (unsigned long long)offset);
-    }
     return r;
 }
 
@@ -364,13 +189,7 @@ stereo_BindBufferMemory2(VkDevice device, uint32_t count, const VkBindBufferMemo
     VkResult r = sd->real.BindBufferMemory2(sd->real_device, count, infos);
     if (r == VK_SUCCESS)
         for (uint32_t i = 0; infos && i < count; i++)
-        {
-            stereo_mutex_lock(&sd->lock);
-            StereoDescBufferTrack *track = stereo_desc_find_buffer(sd, infos[i].buffer);
-            if (track) { track->memory = infos[i].memory; track->memory_offset = infos[i].memoryOffset; }
-            stereo_mutex_unlock(&sd->lock);
             STEREO_LOG("DESC_MEM_BUFFER_BIND2 buffer=%p memory=%p offset=%016llx", (void *)(uintptr_t)infos[i].buffer, (void *)(uintptr_t)infos[i].memory, (unsigned long long)infos[i].memoryOffset);
-        }
     return r;
 }
 
@@ -381,14 +200,7 @@ stereo_MapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, Vk
     if (!sd || !sd->real.MapMemory) return VK_ERROR_MEMORY_MAP_FAILED;
     VkResult r = sd->real.MapMemory(sd->real_device, memory, offset, size, flags, data);
     if (r == VK_SUCCESS)
-    {
-        stereo_mutex_lock(&sd->lock);
-        StereoDescMemoryTrack *track = stereo_desc_find_memory(sd, memory);
-        if (!track && sd->desc_memory_count < MAX_DESC_MEMORY_TRACK) track = &sd->desc_memories[sd->desc_memory_count++];
-        if (track) { track->memory = memory; track->mapped = data ? *data : NULL; track->map_offset = offset; track->map_size = size; }
-        stereo_mutex_unlock(&sd->lock);
         STEREO_LOG("DESC_MEM_MAP memory=%p offset=%016llx size=%016llx flags=0x%x data=%p", (void *)(uintptr_t)memory, (unsigned long long)offset, (unsigned long long)size, (unsigned)flags, data ? *data : NULL);
-    }
     return r;
 }
 
@@ -398,10 +210,6 @@ stereo_UnmapMemory(VkDevice device, VkDeviceMemory memory)
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.UnmapMemory) return;
     STEREO_LOG("DESC_MEM_UNMAP memory=%p", (void *)(uintptr_t)memory);
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->desc_memory_count; i++)
-        if (sd->desc_memories[i].memory == memory) { sd->desc_memories[i] = sd->desc_memories[--sd->desc_memory_count]; break; }
-    stereo_mutex_unlock(&sd->lock);
     sd->real.UnmapMemory(sd->real_device, memory);
 }
 
@@ -411,13 +219,6 @@ stereo_GetBufferDeviceAddress(VkDevice device, const VkBufferDeviceAddressInfo *
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.GetBufferDeviceAddress) return 0;
     VkDeviceAddress address = sd->real.GetBufferDeviceAddress(sd->real_device, info);
-    if (info)
-    {
-        stereo_mutex_lock(&sd->lock);
-        StereoDescBufferTrack *track = stereo_desc_find_buffer(sd, info->buffer);
-        if (track) track->address = address;
-        stereo_mutex_unlock(&sd->lock);
-    }
     STEREO_LOG("DESC_MEM_BUFFER_ADDRESS buffer=%p address=%016llx", info ? (void *)(uintptr_t)info->buffer : NULL, (unsigned long long)address);
     return address;
 }
@@ -483,22 +284,6 @@ stereo_GetDescriptorEXT(
         if (copy_size > sizeof(descriptor_word1)) copy_size = sizeof(descriptor_word1);
         memcpy(&descriptor_word1, descriptor_bytes + sizeof(descriptor_word0), copy_size);
     }
-    if (upgraded && descriptor_bytes && dataSize && dataSize <= 16)
-    {
-        stereo_mutex_lock(&sd->lock);
-        if (sd->desc_blob_count < MAX_DESC_BLOB_TRACK)
-        {
-            StereoDescBlobTrack *blob = &sd->desc_blobs[sd->desc_blob_count++];
-            memset(blob, 0, sizeof(*blob));
-            memcpy(blob->bytes, descriptor_bytes, dataSize);
-            blob->size = (uint32_t)dataSize;
-            blob->view = view;
-            blob->type = pDescriptorInfo->type;
-            blob->layout = layout;
-            blob->hash = descriptor_hash;
-        }
-        stereo_mutex_unlock(&sd->lock);
-    }
     STEREO_LOG("DESC_BUFFER_GET type=%u size=%zu view=%p layout=%u upgraded=%u output=%p hash=%016llx bytes=%016llx%016llx",
         pDescriptorInfo ? (unsigned)pDescriptorInfo->type : UINT32_MAX,
         dataSize, (void *)(uintptr_t)view, (unsigned)layout, (unsigned)upgraded, pDescriptor,
@@ -517,18 +302,6 @@ stereo_CmdBindDescriptorBuffersEXT(
     if (!sd || !sd->real.CmdBindDescriptorBuffersEXT)
         return;
     STEREO_LOG("DESC_BUFFER_BIND cb=%p count=%u", (void *)commandBuffer, bufferCount);
-    stereo_mutex_lock(&sd->lock);
-    StereoDescCommandBufferTrack *cb_track = stereo_desc_find_command_buffer(sd, commandBuffer, true);
-    if (cb_track)
-    {
-        cb_track->count = bufferCount < MAX_DESC_CB_BUFFER_BINDINGS ? bufferCount : MAX_DESC_CB_BUFFER_BINDINGS;
-        for (uint32_t i = 0; i < cb_track->count; i++)
-        {
-            cb_track->addresses[i] = pBindingInfos ? pBindingInfos[i].address : 0;
-            cb_track->usages[i] = pBindingInfos ? pBindingInfos[i].usage : 0;
-        }
-    }
-    stereo_mutex_unlock(&sd->lock);
     for (uint32_t i = 0; pBindingInfos && i < bufferCount; i++)
         STEREO_LOG("DESC_BUFFER_BIND_INFO cb=%p index=%u address=%016llx usage=0x%llx",
             (void *)commandBuffer, i,
@@ -553,14 +326,10 @@ stereo_CmdSetDescriptorBufferOffsetsEXT(
     STEREO_LOG("DESC_BUFFER_OFFSETS cb=%p bindPoint=%u layout=%p firstSet=%u count=%u",
         (void *)commandBuffer, (unsigned)pipelineBindPoint, (void *)(uintptr_t)layout, firstSet, setCount);
     for (uint32_t i = 0; i < setCount; i++)
-    {
-        uint32_t buffer_index = pBufferIndices ? pBufferIndices[i] : UINT32_MAX;
-        VkDeviceSize set_offset = pOffsets ? pOffsets[i] : 0;
         STEREO_LOG("DESC_BUFFER_OFFSET cb=%p set=%u bufferIndex=%u offset=%016llx",
-            (void *)commandBuffer, firstSet + i, buffer_index,
-            (unsigned long long)set_offset);
-        if (pBufferIndices && pOffsets) stereo_desc_scan_set(sd, commandBuffer, layout, firstSet + i, buffer_index, set_offset);
-    }
+            (void *)commandBuffer, firstSet + i,
+            pBufferIndices ? pBufferIndices[i] : UINT32_MAX,
+            (unsigned long long)(pOffsets ? pOffsets[i] : 0));
     sd->real.CmdSetDescriptorBufferOffsetsEXT(commandBuffer, pipelineBindPoint, layout,
         firstSet, setCount, pBufferIndices, pOffsets);
 }
@@ -581,14 +350,10 @@ stereo_CmdSetDescriptorBufferOffsets2EXT(
             (void *)commandBuffer, (unsigned)info->stageFlags,
             (void *)(uintptr_t)info->layout, info->firstSet, info->setCount);
         for (uint32_t i = 0; i < info->setCount; i++)
-        {
-            uint32_t buffer_index = info->pBufferIndices ? info->pBufferIndices[i] : UINT32_MAX;
-            VkDeviceSize set_offset = info->pOffsets ? info->pOffsets[i] : 0;
             STEREO_LOG("DESC_BUFFER_OFFSET2 cb=%p set=%u bufferIndex=%u offset=%016llx",
-                (void *)commandBuffer, info->firstSet + i, buffer_index,
-                (unsigned long long)set_offset);
-            if (info->pBufferIndices && info->pOffsets) stereo_desc_scan_set(sd, commandBuffer, info->layout, info->firstSet + i, buffer_index, set_offset);
-        }
+                (void *)commandBuffer, info->firstSet + i,
+                info->pBufferIndices ? info->pBufferIndices[i] : UINT32_MAX,
+                (unsigned long long)(info->pOffsets ? info->pOffsets[i] : 0));
     }
     else
         STEREO_LOG("DESC_BUFFER_OFFSETS2 cb=%p info=NULL", (void *)commandBuffer);
@@ -637,12 +402,6 @@ stereo_DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout,
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.DestroyDescriptorSetLayout) return;
     STEREO_LOG("DESC_LAYOUT_DESTROY layout=%p", (void *)(uintptr_t)layout);
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->desc_layout_count; )
-        if (sd->desc_layouts[i].layout == layout) sd->desc_layouts[i] = sd->desc_layouts[--sd->desc_layout_count]; else i++;
-    for (uint32_t i = 0; i < sd->desc_binding_offset_count; )
-        if (sd->desc_binding_offsets[i].layout == layout) sd->desc_binding_offsets[i] = sd->desc_binding_offsets[--sd->desc_binding_offset_count]; else i++;
-    stereo_mutex_unlock(&sd->lock);
     sd->real.DestroyDescriptorSetLayout(device, layout, allocator);
 }
 
@@ -655,18 +414,6 @@ stereo_CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *c
     if (r == VK_SUCCESS && ci && out)
     {
         STEREO_LOG("PIPELINE_LAYOUT_CREATE layout=%p setLayouts=%u pushConstants=%u", (void *)(uintptr_t)*out, ci->setLayoutCount, ci->pushConstantRangeCount);
-        stereo_mutex_lock(&sd->lock);
-        if (sd->desc_pipeline_layout_count < MAX_DESC_PIPELINE_LAYOUT_TRACK)
-        {
-            StereoDescPipelineLayoutTrack *track = &sd->desc_pipeline_layouts[sd->desc_pipeline_layout_count++];
-            track->layout = *out; track->first_set = 0; track->set_count = ci->setLayoutCount;
-        }
-        for (uint32_t i = 0; i < ci->setLayoutCount && sd->desc_pipeline_layout_set_count < MAX_DESC_PIPELINE_LAYOUT_SETS; i++)
-        {
-            StereoDescPipelineLayoutSetTrack *set_track = &sd->desc_pipeline_layout_sets[sd->desc_pipeline_layout_set_count++];
-            set_track->layout = *out; set_track->set = i; set_track->descriptor_layout = ci->pSetLayouts[i];
-        }
-        stereo_mutex_unlock(&sd->lock);
         for (uint32_t i = 0; i < ci->setLayoutCount; i++) STEREO_LOG("PIPELINE_LAYOUT_SET layout=%p set=%u descriptorLayout=%p", (void *)(uintptr_t)*out, i, (void *)(uintptr_t)ci->pSetLayouts[i]);
     }
     return r;
@@ -678,12 +425,6 @@ stereo_DestroyPipelineLayout(VkDevice device, VkPipelineLayout layout, const VkA
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.DestroyPipelineLayout) return;
     STEREO_LOG("PIPELINE_LAYOUT_DESTROY layout=%p", (void *)(uintptr_t)layout);
-    stereo_mutex_lock(&sd->lock);
-    for (uint32_t i = 0; i < sd->desc_pipeline_layout_set_count; )
-        if (sd->desc_pipeline_layout_sets[i].layout == layout) sd->desc_pipeline_layout_sets[i] = sd->desc_pipeline_layout_sets[--sd->desc_pipeline_layout_set_count]; else i++;
-    for (uint32_t i = 0; i < sd->desc_pipeline_layout_count; )
-        if (sd->desc_pipeline_layouts[i].layout == layout) sd->desc_pipeline_layouts[i] = sd->desc_pipeline_layouts[--sd->desc_pipeline_layout_count]; else i++;
-    stereo_mutex_unlock(&sd->lock);
     sd->real.DestroyPipelineLayout(device, layout, allocator);
 }
 
@@ -694,15 +435,6 @@ stereo_GetDescriptorSetLayoutSizeEXT(VkDevice device, VkDescriptorSetLayout layo
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.GetDescriptorSetLayoutSizeEXT) return;
     sd->real.GetDescriptorSetLayoutSizeEXT(device, layout, size);
-    if (size)
-    {
-        stereo_mutex_lock(&sd->lock);
-        uint32_t i = 0;
-        for (; i < sd->desc_layout_count; i++) if (sd->desc_layouts[i].layout == layout) break;
-        if (i == sd->desc_layout_count && i < MAX_DESC_LAYOUT_TRACK) sd->desc_layout_count++;
-        if (i < MAX_DESC_LAYOUT_TRACK) { sd->desc_layouts[i].layout = layout; sd->desc_layouts[i].size = *size; }
-        stereo_mutex_unlock(&sd->lock);
-    }
     STEREO_LOG("DESC_LAYOUT_SIZE layout=%p size=%016llx", (void *)(uintptr_t)layout, (unsigned long long)(size ? *size : 0));
 }
 
@@ -712,15 +444,6 @@ stereo_GetDescriptorSetLayoutBindingOffsetEXT(VkDevice device, VkDescriptorSetLa
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd || !sd->real.GetDescriptorSetLayoutBindingOffsetEXT) return;
     sd->real.GetDescriptorSetLayoutBindingOffsetEXT(device, layout, binding, offset);
-    if (offset)
-    {
-        stereo_mutex_lock(&sd->lock);
-        uint32_t i = 0;
-        for (; i < sd->desc_binding_offset_count; i++) if (sd->desc_binding_offsets[i].layout == layout && sd->desc_binding_offsets[i].binding == binding) break;
-        if (i == sd->desc_binding_offset_count && i < MAX_DESC_BINDING_OFFSET_TRACK) sd->desc_binding_offset_count++;
-        if (i < MAX_DESC_BINDING_OFFSET_TRACK) { sd->desc_binding_offsets[i].layout = layout; sd->desc_binding_offsets[i].binding = binding; sd->desc_binding_offsets[i].offset = *offset; }
-        stereo_mutex_unlock(&sd->lock);
-    }
     STEREO_LOG("DESC_LAYOUT_OFFSET layout=%p binding=%u offset=%016llx", (void *)(uintptr_t)layout, binding, (unsigned long long)(offset ? *offset : 0));
 }
 #endif

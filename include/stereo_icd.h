@@ -639,25 +639,6 @@ typedef struct StereoPipelineInfo
     uint32_t proj_var;
 } StereoPipelineInfo;
 
-
-#define MAX_DESC_BUFFER_TRACK 128
-#define MAX_DESC_MEMORY_TRACK 128
-#define MAX_DESC_BLOB_TRACK 1024
-#define MAX_DESC_LAYOUT_TRACK 1024
-#define MAX_DESC_BINDING_OFFSET_TRACK 8192
-#define MAX_DESC_PIPELINE_LAYOUT_TRACK 512
-#define MAX_DESC_PIPELINE_LAYOUT_SETS 4096
-#define MAX_DESC_CB_BUFFER_BIND_TRACK 512
-#define MAX_DESC_CB_BUFFER_BINDINGS 16
-typedef struct StereoDescBufferTrack { VkBuffer buffer; VkDeviceMemory memory; VkDeviceSize size; VkDeviceSize memory_offset; VkDeviceAddress address; VkBufferUsageFlags usage; } StereoDescBufferTrack;
-typedef struct StereoDescMemoryTrack { VkDeviceMemory memory; void *mapped; VkDeviceSize map_offset; VkDeviceSize map_size; } StereoDescMemoryTrack;
-typedef struct StereoDescBlobTrack { uint8_t bytes[16]; uint32_t size; VkImageView view; VkDescriptorType type; VkImageLayout layout; uint64_t hash; } StereoDescBlobTrack;
-typedef struct StereoDescLayoutTrack { VkDescriptorSetLayout layout; VkDeviceSize size; } StereoDescLayoutTrack;
-typedef struct StereoDescBindingOffsetTrack { VkDescriptorSetLayout layout; uint32_t binding; VkDeviceSize offset; } StereoDescBindingOffsetTrack;
-typedef struct StereoDescPipelineLayoutTrack { VkPipelineLayout layout; uint32_t first_set; uint32_t set_count; } StereoDescPipelineLayoutTrack;
-typedef struct StereoDescPipelineLayoutSetTrack { VkPipelineLayout layout; uint32_t set; VkDescriptorSetLayout descriptor_layout; } StereoDescPipelineLayoutSetTrack;
-typedef struct StereoDescCommandBufferTrack { VkCommandBuffer cb; uint32_t count; VkDeviceAddress addresses[MAX_DESC_CB_BUFFER_BINDINGS]; VkBufferUsageFlags usages[MAX_DESC_CB_BUFFER_BINDINGS]; } StereoDescCommandBufferTrack;
-
 typedef struct StereoDevice {
     /* MUST be first: loader reads *(void**)device for dispatch table. */
     VK_LOADER_DATA         loader_data;
@@ -769,22 +750,6 @@ typedef struct StereoDevice {
     StereoDescriptorSetTrack *descriptor_sets;
     StereoDescriptorResourceTrack *descriptor_resources;
     StereoDescriptorTemplateTrack *descriptor_templates;
-    StereoDescBufferTrack desc_buffers[MAX_DESC_BUFFER_TRACK];
-    uint32_t desc_buffer_count;
-    StereoDescMemoryTrack desc_memories[MAX_DESC_MEMORY_TRACK];
-    uint32_t desc_memory_count;
-    StereoDescBlobTrack desc_blobs[MAX_DESC_BLOB_TRACK];
-    uint32_t desc_blob_count;
-    StereoDescLayoutTrack desc_layouts[MAX_DESC_LAYOUT_TRACK];
-    uint32_t desc_layout_count;
-    StereoDescBindingOffsetTrack desc_binding_offsets[MAX_DESC_BINDING_OFFSET_TRACK];
-    uint32_t desc_binding_offset_count;
-    StereoDescPipelineLayoutTrack desc_pipeline_layouts[MAX_DESC_PIPELINE_LAYOUT_TRACK];
-    uint32_t desc_pipeline_layout_count;
-    StereoDescPipelineLayoutSetTrack desc_pipeline_layout_sets[MAX_DESC_PIPELINE_LAYOUT_SETS];
-    uint32_t desc_pipeline_layout_set_count;
-    StereoDescCommandBufferTrack desc_command_buffers[MAX_DESC_CB_BUFFER_BIND_TRACK];
-    uint32_t desc_command_buffer_count;
 } StereoDevice;
 
 void stereo_write_ubo(StereoDevice *sd);
