@@ -10698,9 +10698,16 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
+            bool arrayed_layer_coord =
+                !projected_dref &&
+                image_idx >= 0 &&
+                s.images[image_idx].arrayed &&
+                s.arrayed_layer_zero;
+            uint32_t expected_coord_count =
+                (projected_dref || arrayed_layer_coord) ? 3u : 2u;
             if (!coord_vector_valid ||
                 coord_component_type != s.float_id ||
-                coord_component_count != (projected_dref ? 3u : 2u))
+                coord_component_count != expected_coord_count)
             {
                 STEREO_LOG(
                     "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u projected=%u",
