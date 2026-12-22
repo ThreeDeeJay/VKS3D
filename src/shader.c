@@ -5069,6 +5069,8 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpVectorShuffle ||
              op == SpvOpLoad ||
              op == SpvOpAccessChain ||
+             op == SpvOpFunctionParameter ||
+             op == SpvOpFunctionCall ||
              op == SpvOpCopyObject ||
              op == SpvOpBitcast ||
              op == SpvOpPhi ||
