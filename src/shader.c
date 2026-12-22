@@ -4972,6 +4972,7 @@ uint32_t var)
         v->id,
         v->storage,
         v->type,
+        0u,
         s->n_img);
     /*
      * Input attachments are framebuffer attachments.
@@ -5099,6 +5100,33 @@ static uint32_t fs_result_type_of(FsScan *s,
         i += wc;
     }
     return 0;
+}
+
+static bool
+fs_vector_type_info(
+    const uint32_t *spv,
+    size_t word_count,
+    uint32_t type_id,
+    uint32_t *component_type,
+    uint32_t *component_count)
+{
+    if (!spv || !type_id || !component_type || !component_count)
+        return false;
+    for (size_t i = 5; i < word_count;)
+    {
+        uint32_t wc = spv[i] >> 16;
+        uint32_t op = spv[i] & 0xffffu;
+        if (!wc || i + wc > word_count)
+            break;
+        if (op == SpvOpTypeVector && wc >= 4 && spv[i + 1] == type_id)
+        {
+            *component_type = spv[i + 2];
+            *component_count = spv[i + 3];
+            return true;
+        }
+        i += wc;
+    }
+    return false;
 }
 
 static bool
@@ -10362,12 +10390,25 @@ bool spirv_patch_stereo_fs(
                     break;
                 }
             }
+            uint32_t coord_result_type = fs_result_type_of(&s, in, in_c, coord_id);
+            uint32_t coord_component_type = 0;
+            uint32_t coord_component_count = 0;
+            bool coord_vector_valid =
+                fs_vector_type_info(in, in_c, coord_result_type, &coord_component_type, &coord_component_count);
             STEREO_LOG(
                 "FS_COORD "
                 "coord=%u "
-                "type=%d",
+                "type=%d "
+                "resultType=%u "
+                "component=%u "
+                "count=%u "
+                "valid=%u",
                 coord_id,
-                coord_type);
+                coord_type,
+                coord_result_type,
+                coord_component_type,
+                coord_component_count,
+                coord_vector_valid);
             uint32_t descriptor_var = 0;
             int load =
                 fs_find_load(
@@ -11827,6 +11868,23 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
+            uint32_t diagnostic_coord_type = fs_result_type_of(&s, in, in_c, coord_id);
+            uint32_t diagnostic_component_type = 0;
+            uint32_t diagnostic_component_count = 0;
+            bool diagnostic_vector_valid =
+                fs_vector_type_info(in, in_c, diagnostic_coord_type, &diagnostic_component_type, &diagnostic_component_count);
+            STEREO_LOG(
+                "FS_FETCH_COORD "
+                "coord=%u "
+                "type=%u "
+                "component=%u "
+                "count=%u "
+                "valid=%u",
+                coord_id,
+                diagnostic_coord_type,
+                diagnostic_component_type,
+                diagnostic_component_count,
+                diagnostic_vector_valid);
             STEREO_LOG(
                 "FS_FETCH_PATCH hash=%016llx image=%u descriptor=%u set=%u binding=%u",
                 (unsigned long long)h,
