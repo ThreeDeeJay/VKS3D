@@ -11591,7 +11591,22 @@ bool spirv_patch_stereo_fs(
                 "imageType=%u",
                 in[i+3],
                 fetch_image_type);
-            bool fetch_stereo_attachment = fs_binding_is_stereo_attachment(&s, descriptor_var);
+            bool fetch_image_arrayed = false;
+            for (size_t scan = 5; scan < ob.n;)
+            {
+                uint32_t sw = ob.w[scan] >> 16;
+                uint32_t sop = ob.w[scan] & 0xffffu;
+                if (sw == 0 || scan + sw > ob.n)
+                    break;
+                if (sop == SpvOpTypeImage && sw >= 9 &&
+                    ob.w[scan + 1] == fetch_image_type)
+                {
+                    fetch_image_arrayed = ob.w[scan + 5] != 0;
+                    break;
+                }
+                scan += sw;
+            }
+            bool fetch_stereo_attachment = fs_binding_is_stereo_attachment(&s, descriptor_var) || fetch_image_arrayed;
             uint32_t descriptor_image_type = (vi >= 0) ? fs_descriptor_image_type(in, in_c, s.vars[vi].type) : 0;
             STEREO_LOG(
                 "FS_FETCH_DESCRIPTOR_IMAGE_TYPE image=%u descriptor=%u originalType=%u",
