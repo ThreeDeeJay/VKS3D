@@ -4821,9 +4821,14 @@ size_t vs_words)
         else if (op == SpvOpVariable && wc >= 4 && fs[i + 2] < fs_bound)
         {
             fs_storage[fs[i + 2]] = fs[i + 3];
-            if (fs[i + 3] == SpvStorageClassInput && fs_ptr[fs[i + 1]] < fs_bound &&
-                fs_vec_count[fs_struct_member[fs_ptr[fs[i + 1]]]] == 3)
-                fs_vec_count[fs[i + 2]] = 3;
+            if (fs[i + 3] == SpvStorageClassInput && fs_ptr[fs[i + 1]] < fs_bound)
+            {
+                uint32_t pointee = fs_ptr[fs[i + 1]];
+                if (fs_vec_count[pointee] == 3 ||
+                    (fs_struct_member[pointee] < fs_bound &&
+                     fs_vec_count[fs_struct_member[pointee]] == 3))
+                    fs_vec_count[fs[i + 2]] = 3;
+            }
         }
         else if (op == SpvOpDecorate && wc >= 4 && fs[i + 1] < fs_bound &&
                  fs[i + 2] == SpvDecorationLocation)
@@ -4850,6 +4855,14 @@ size_t vs_words)
         {
             vs_var_type[vs[i + 2]] = vs[i + 1];
             vs_storage[vs[i + 2]] = vs[i + 3];
+            if (vs[i + 3] == SpvStorageClassOutput && vs_ptr[vs[i + 1]] < vs_bound)
+            {
+                uint32_t pointee = vs_ptr[vs[i + 1]];
+                if (vs_vec_count[pointee] == 3 ||
+                    (vs_struct_member[pointee] < vs_bound &&
+                     vs_vec_count[vs_struct_member[pointee]] == 3))
+                    vs_vec_count[vs[i + 2]] = 3;
+            }
         }
         else if (op == SpvOpDecorate && wc >= 4 && vs[i + 1] < vs_bound &&
                  vs[i + 2] == SpvDecorationLocation)
@@ -4864,24 +4877,17 @@ size_t vs_words)
         if (vs_storage[id] != SpvStorageClassOutput || vs_location[id] != 0)
             continue;
         uint32_t pointer_type = vs_var_type[id];
-        uint32_t struct_id = pointer_type < vs_bound ? vs_ptr[pointer_type] : 0;
-        if (struct_id >= vs_bound || !vs_struct_member[struct_id])
+        uint32_t output_type = pointer_type < vs_bound ? vs_ptr[pointer_type] : 0;
+        if (output_type >= vs_bound)
             continue;
-        for (size_t ti = 5; ti < vs_words;)
-        {
-            uint32_t tw = vs[ti] >> 16;
-            uint32_t to = vs[ti] & 0xffffu;
-            if (!tw || ti + tw > vs_words) break;
-            if (to == SpvOpTypeStruct && tw >= 3 && vs[ti + 1] == struct_id)
-            {
-                uint32_t member_type = vs[ti + 2];
-                if (member_type < vs_bound && vs_vec_count[member_type] == 3)
-                    vs_location0_vec3 = true;
-                break;
-            }
-            ti += tw;
-        }
-        if (!vs_location0_vec3) continue;
+        bool direct_vec3 = vs_vec_count[output_type] == 3;
+        bool struct_vec3 = false;
+        if (vs_struct_member[output_type] < vs_bound &&
+            vs_vec_count[vs_struct_member[output_type]] == 3)
+            struct_vec3 = true;
+        if (!direct_vec3 && !struct_vec3)
+            continue;
+        vs_location0_vec3 = true;
         bool saw_store = false;
         bool all_zero = true;
         for (size_t ai = 5; ai < vs_words;)
@@ -4889,33 +4895,58 @@ size_t vs_words)
             uint32_t aw = vs[ai] >> 16;
             uint32_t ao = vs[ai] & 0xffffu;
             if (!aw || ai + aw > vs_words) break;
-            if (ao == SpvOpAccessChain && aw >= 5 && vs[ai + 3] == id &&
-                vs[ai + aw - 1] < vs_bound && vs_zero[vs[ai + aw - 1]])
+            uint32_t ptr_id = 0;
+            if (direct_vec3 && ao == SpvOpStore && aw >= 3 && vs[ai + 1] == id)
+                ptr_id = id;
+            else if (struct_vec3 && ao == SpvOpAccessChain && aw >= 5 &&
+                     vs[ai + 3] == id && vs[ai + aw - 1] < vs_bound &&
+                     vs_zero[vs[ai + aw - 1]])
+                ptr_id = vs[ai + 2];
+            if (ptr_id)
             {
-                uint32_t ptr_id = vs[ai + 2];
-                for (size_t si = 5; si < vs_words;)
+                if (direct_vec3 && ao == SpvOpStore)
                 {
-                    uint32_t sw = vs[si] >> 16;
-                    uint32_t so = vs[si] & 0xffffu;
-                    if (!sw || si + sw > vs_words) break;
-                    if (so == SpvOpStore && sw >= 3 && vs[si + 1] == ptr_id)
+                    saw_store = true;
+                    uint32_t value_id = vs[ai + 2];
+                    bool value_zero = false;
+                    for (size_t ci = 5; ci < vs_words;)
                     {
-                        saw_store = true;
-                        uint32_t value_id = vs[si + 2];
-                        bool value_zero = false;
-                        for (size_t ci = 5; ci < vs_words;)
-                        {
-                            uint32_t cw = vs[ci] >> 16;
-                            uint32_t co = vs[ci] & 0xffffu;
-                            if (!cw || ci + cw > vs_words) break;
-                            if (co == SpvOpCompositeConstruct && cw >= 6 &&
-                                vs[ci + 2] == value_id && vs_zero[vs[ci + cw - 1]])
-                                value_zero = true;
-                            ci += cw;
-                        }
-                        if (!value_zero) all_zero = false;
+                        uint32_t cw = vs[ci] >> 16;
+                        uint32_t co = vs[ci] & 0xffffu;
+                        if (!cw || ci + cw > vs_words) break;
+                        if (co == SpvOpCompositeConstruct && cw >= 6 &&
+                            vs[ci + 2] == value_id && vs_zero[vs[ci + cw - 1]])
+                            value_zero = true;
+                        ci += cw;
                     }
-                    si += sw;
+                    if (!value_zero) all_zero = false;
+                }
+                else
+                {
+                    for (size_t si = 5; si < vs_words;)
+                    {
+                        uint32_t sw = vs[si] >> 16;
+                        uint32_t so = vs[si] & 0xffffu;
+                        if (!sw || si + sw > vs_words) break;
+                        if (so == SpvOpStore && sw >= 3 && vs[si + 1] == ptr_id)
+                        {
+                            saw_store = true;
+                            uint32_t value_id = vs[si + 2];
+                            bool value_zero = false;
+                            for (size_t ci = 5; ci < vs_words;)
+                            {
+                                uint32_t cw = vs[ci] >> 16;
+                                uint32_t co = vs[ci] & 0xffffu;
+                                if (!cw || ci + cw > vs_words) break;
+                                if (co == SpvOpCompositeConstruct && cw >= 6 &&
+                                    vs[ci + 2] == value_id && vs_zero[vs[ci + cw - 1]])
+                                    value_zero = true;
+                                ci += cw;
+                            }
+                            if (!value_zero) all_zero = false;
+                        }
+                        si += sw;
+                    }
                 }
             }
             ai += aw;
