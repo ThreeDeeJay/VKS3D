@@ -3549,8 +3549,7 @@ bool spirv_patch_stereo_vertex(
     uint32_t id_cc = nid++;
     uint32_t id_bg_expand = nid++;
     /* ---- dynamic stereo values through buffer device address ---- */
-    bool     dyn_on = cfg && cfg->dyn_addr && m.v4t && m.ft &&
-                     spirv_addressing_model(in, in_c) == SpvAddressingModelPhysicalStorageBuffer64;
+    bool     dyn_on = cfg && cfg->dyn_addr && m.v4t && m.ft;
     uint32_t dyn_ut = 0, dyn_v2 = 0, dyn_ptr = 0, dyn_ac0 = 0, dyn_ac1 = 0;
     uint32_t dyn_c[4] = { 0, 0, 0, 0 };
     bool     dyn_new_ut = false, dyn_new_v2 = false, dyn_new_ptr = false;
@@ -5028,8 +5027,6 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpVectorShuffle ||
              op == SpvOpLoad ||
              op == SpvOpAccessChain ||
-             op == SpvOpFunctionParameter ||
-             op == SpvOpFunctionCall ||
              op == SpvOpCopyObject ||
              op == SpvOpBitcast ||
              op == SpvOpPhi ||
