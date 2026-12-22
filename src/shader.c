@@ -4938,9 +4938,9 @@ done:
 }
 
 /*
- * Returns true only for descriptors backed by upgraded stereo render
- * targets. Material textures, lookup tables and other resources remain
- * regular sampler2D objects.
+ * Returns true only for descriptors whose image semantics are compatible
+ * with stereo sampling. Arrayed images additionally require a proven
+ * constant-zero layer coordinate from the paired vertex shader.
  */
 static bool
 fs_binding_is_stereo_attachment(
@@ -4956,53 +4956,11 @@ uint32_t var)
         return false;
     }
     const FsVariableInfo *v = &s->vars[vi];
-    STEREO_LOG(
-        "FS_BINDING_INFO var=%u type=%u storage=%u set=%u binding=%u",
-        v->id,
-        v->type,
-        v->storage,
-        v->set,
-        v->binding);
-    STEREO_LOG(
-        "FS_BINDING_TYPE var=%u "
-        "storage=%u "
-        "type=%u "
-        "sampledImage=%u "
-        "n_img=%u",
-        v->id,
-        v->storage,
-        v->type,
-        s->n_img);
-    /*
-     * Input attachments are framebuffer attachments.
-     */
-    if (v->storage == SpvStorageClassInput)
+    if (v->storage != SpvStorageClassUniformConstant)
     {
         STEREO_LOG(
-            "FS_BINDING_INPUT_ATTACHMENT var=%u stereo=1",
-            var);
-        return true;
-    }
-    /*
-     * Deferred rendering attachments:
-     *
-     * set 0 binding 0 = depth/position
-     * set 0 binding 1 = normal
-     * set 0 binding 2 = albedo
-     * set 0 binding 3 = specular
-     * set 0 binding 4 = SSAO/deferred intermediate
-     *
-     * Existing array textures are material resources, not stereo
-     * render targets. Never append ViewIndex to their layer coordinates.
-     */
-    if (v->storage != SpvStorageClassUniformConstant ||
-        v->binding > 4)
-    {
-        STEREO_LOG(
-            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u reason=descriptor_layout",
+            "FS_BINDING_SKIP_STEREO var=%u storage=%u reason=not_descriptor",
             var,
-            v->set,
-            v->binding,
             v->storage);
         return false;
     }
@@ -5014,38 +4972,39 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D)
+        if (img->dim != SpvDim2D ||
+            img->sampled != 1 ||
+            (img->arrayed && !s->arrayed_layer_zero))
         {
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u sampled=%u layer_zero=%u reason=image_semantics",
                 var,
                 img->id,
                 img->dim,
-                img->arrayed);
-            return false;
+                img->arrayed,
+                img->sampled,
+                s->arrayed_layer_zero);
+            continue;
         }
         stereo = true;
         STEREO_LOG(
-            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
+            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u dim=%u arrayed=%u sampled=%u stereo=1",
             var,
             img->id,
             v->set,
             v->binding,
+            img->dim,
             img->arrayed,
-            img->patchable);
+            img->sampled);
     }
     stereo = stereo && has_image;
     STEREO_LOG(
-        "FS_BINDING_RESULT "
-        "var=%u "
-        "storage=%u "
-        "set=%u "
-        "binding=%u "
-        "stereo=%u",
+        "FS_BINDING_RESULT var=%u storage=%u set=%u binding=%u has_image=%u stereo=%u",
         var,
         v->storage,
         v->set,
         v->binding,
+        has_image,
         stereo);
     return stereo;
 }
@@ -5099,6 +5058,33 @@ static uint32_t fs_result_type_of(FsScan *s,
         i += wc;
     }
     return 0;
+}
+
+static bool
+fs_vector_type_info(
+    const uint32_t *spv,
+    size_t word_count,
+    uint32_t type_id,
+    uint32_t *component_type,
+    uint32_t *component_count)
+{
+    if (!spv || !type_id || !component_type || !component_count)
+        return false;
+    for (size_t i = 5; i < word_count;)
+    {
+        uint32_t wc = spv[i] >> 16;
+        uint32_t op = spv[i] & 0xffffu;
+        if (!wc || i + wc > word_count)
+            break;
+        if (op == SpvOpTypeVector && wc >= 4 && spv[i + 1] == type_id)
+        {
+            *component_type = spv[i + 2];
+            *component_count = spv[i + 3];
+            return true;
+        }
+        i += wc;
+    }
+    return false;
 }
 
 static bool
@@ -10353,21 +10339,26 @@ bool spirv_patch_stereo_fs(
                 in[i+4],
                 in[i+2]);
             uint32_t coord_id = in[i+4];
-            int coord_type = -1;
-            for (uint32_t v = 0; v < s.n_var; ++v)
-            {
-                if (s.vars[v].id == coord_id)
-                {
-                    coord_type = s.vars[v].type;
-                    break;
-                }
-            }
+            uint32_t coord_type = fs_result_type_of(&s, in, in_c, coord_id);
+            uint32_t coord_component_type = 0;
+            uint32_t coord_component_count = 0;
+            bool projected_dref =
+                (op == SpvOpImageSampleProjDrefImplicitLod ||
+                 op == SpvOpImageSampleProjDrefExplicitLod);
+            bool coord_vector_valid =
+                fs_vector_type_info(in, in_c, coord_type, &coord_component_type, &coord_component_count);
             STEREO_LOG(
                 "FS_COORD "
                 "coord=%u "
-                "type=%d",
+                "type=%u "
+                "component=%u "
+                "count=%u "
+                "valid=%u",
                 coord_id,
-                coord_type);
+                coord_type,
+                coord_component_type,
+                coord_component_count,
+                coord_vector_valid);
             uint32_t descriptor_var = 0;
             int load =
                 fs_find_load(
@@ -10709,6 +10700,30 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
+            uint32_t expected_coord_count = projected_dref ? 3u :
+                ((image_arrayed && s.arrayed_layer_zero) ? 3u : 2u);
+            if (!coord_vector_valid ||
+                coord_component_type != s.float_id ||
+                coord_component_count != expected_coord_count)
+            {
+                STEREO_LOG(
+                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed=%u layer_zero=%u",
+                    coord_id,
+                    coord_type,
+                    coord_component_type,
+                    coord_component_count,
+                    expected_coord_count,
+                    projected_dref,
+                    image_arrayed,
+                    s.arrayed_layer_zero);
+                sb_push_n(&ob, &in[i], wc);
+                if (in[i + 1] < id_bound)
+                {
+                    emitted_type[in[i + 1]] = true;
+                }
+                i += wc;
+                continue;
+            }
             STEREO_LOG(
                 "FS_PATCH_ENTER "
                 "sampled=%u "
@@ -10762,9 +10777,6 @@ bool spirv_patch_stereo_fs(
             STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_v, samp_nid);
             uint32_t id_c3  = samp_nid++;
             STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_c3, samp_nid);
-            bool projected_dref =
-            (op == SpvOpImageSampleProjDrefImplicitLod ||
-                op == SpvOpImageSampleProjDrefExplicitLod);
             uint32_t id_q = projected_dref ? samp_nid++ : 0;
             uint32_t id_u_proj = projected_dref ? samp_nid++ : 0;
             uint32_t id_v_proj = projected_dref ? samp_nid++ : 0;
@@ -11827,6 +11839,33 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
+            uint32_t coord_type = fs_result_type_of(&s, in, in_c, coord_id);
+            uint32_t coord_component_type = 0;
+            uint32_t coord_component_count = 0;
+            bool coord_vector_valid =
+                fs_vector_type_info(in, in_c, coord_type, &coord_component_type, &coord_component_count);
+            bool coord_is_uint = coord_component_type == s.uint_id;
+            bool coord_is_int = coord_component_type == s.int_id;
+            if (!coord_vector_valid ||
+                coord_component_count != 2 ||
+                (!coord_is_int && !coord_is_uint) ||
+                (coord_is_uint && !new_v3u_id) ||
+                (coord_is_int && !new_v3i_id))
+            {
+                STEREO_LOG(
+                    "FS_FETCH_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u",
+                    coord_id,
+                    coord_type,
+                    coord_component_type,
+                    coord_component_count);
+                sb_push_n(&ob, &in[i], wc);
+                if (in[i + 1] < id_bound)
+                {
+                    emitted_type[in[i + 1]] = true;
+                }
+                i += wc;
+                continue;
+            }
             STEREO_LOG(
                 "FS_FETCH_PATCH hash=%016llx image=%u descriptor=%u set=%u binding=%u",
                 (unsigned long long)h,
@@ -11866,41 +11905,15 @@ bool spirv_patch_stereo_fs(
                 new_vi_type,
                 new_int_id);
             uint32_t id_layer = id_lv;
-            uint32_t coord_scalar_type = new_int_id;
-            uint32_t coord_vector_type = new_v3i_id;
-            uint32_t coord_type =
-                fs_result_type_of(&s, in, in_c, coord_id);
-            bool coord_is_uint =
-                coord_type &&
-                s.uint_id &&
-                (coord_type == s.v2uint_id ||
-                 coord_type == s.v3uint_id);
-            if (coord_is_uint)
-            {
-                if (!new_v3u_id)
-                    break;
-                coord_scalar_type = s.uint_id;
-                coord_vector_type = new_v3u_id;
-                if (new_vi_type != s.uint_id)
-                {
-                    id_layer = samp_nid++;
-                    STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_layer, samp_nid);
-                    uint32_t w[] = {
-                        (4u << 16) | SpvOpBitcast,
-                        s.uint_id,
-                        id_layer,
-                        id_lv
-                    };
-                    sb_push_n(&ob, w, 4);
-                }
-            }
-            else if (new_vi_type != new_int_id)
+            uint32_t coord_scalar_type = coord_component_type;
+            uint32_t coord_vector_type = coord_is_uint ? new_v3u_id : new_v3i_id;
+            if (new_vi_type != coord_scalar_type)
             {
                 id_layer = samp_nid++;
                 STEREO_LOG("FS_SAMPNID_ALLOC assigned=%u next=%u", id_layer, samp_nid);
                 uint32_t w[] = {
                     (4u << 16) | SpvOpBitcast,
-                    new_int_id,
+                    coord_scalar_type,
                     id_layer,
                     id_lv
                 };
