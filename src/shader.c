@@ -11429,6 +11429,42 @@ bool spirv_patch_stereo_fs(
                 fs_find_load(
                     &s,
                     in[i+3]);
+            if (load < 0)
+            {
+                uint32_t sampled_image_id = 0;
+                uint32_t image_id = 0;
+                for (size_t scan = 5; scan < in_c;)
+                {
+                    uint32_t sw = in[scan] >> 16;
+                    uint32_t sop = in[scan] & 0xffffu;
+                    if (sw == 0 || scan + sw > in_c)
+                        break;
+                    if (sop == SpvOpImage && sw >= 4 && in[scan + 2] == in[i+3])
+                    {
+                        sampled_image_id = in[scan + 3];
+                        break;
+                    }
+                    scan += sw;
+                }
+                if (sampled_image_id)
+                {
+                    for (size_t scan = 5; scan < in_c;)
+                    {
+                        uint32_t sw = in[scan] >> 16;
+                        uint32_t sop = in[scan] & 0xffffu;
+                        if (sw == 0 || scan + sw > in_c)
+                            break;
+                        if (sop == SpvOpSampledImage && sw >= 5 && in[scan + 2] == sampled_image_id)
+                        {
+                            image_id = in[scan + 3];
+                            break;
+                        }
+                        scan += sw;
+                    }
+                }
+                if (image_id)
+                    load = fs_find_load(&s, image_id);
+            }
             if (load >= 0)
             {
                 descriptor_var =
