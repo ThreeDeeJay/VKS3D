@@ -5073,6 +5073,8 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpBitcast ||
              op == SpvOpPhi ||
              op == SpvOpImageFetch ||
+             op == SpvOpFunctionParameter ||
+             op == SpvOpFunctionCall ||
              op == SpvOpFAdd ||
              op == SpvOpFSub ||
              op == SpvOpFMul ||
@@ -10381,16 +10383,8 @@ bool spirv_patch_stereo_fs(
                 in[i+4],
                 in[i+2]);
             uint32_t coord_id = in[i+4];
-            int coord_type = -1;
-            for (uint32_t v = 0; v < s.n_var; ++v)
-            {
-                if (s.vars[v].id == coord_id)
-                {
-                    coord_type = s.vars[v].type;
-                    break;
-                }
-            }
             uint32_t coord_result_type = fs_result_type_of(&s, in, in_c, coord_id);
+            uint32_t coord_type = coord_result_type;
             uint32_t coord_component_type = 0;
             uint32_t coord_component_count = 0;
             bool coord_vector_valid =
@@ -10398,7 +10392,7 @@ bool spirv_patch_stereo_fs(
             STEREO_LOG(
                 "FS_COORD "
                 "coord=%u "
-                "type=%d "
+                "type=%u "
                 "resultType=%u "
                 "component=%u "
                 "count=%u "
@@ -10849,7 +10843,7 @@ bool spirv_patch_stereo_fs(
                 "descriptor=%u "
                 "coord2d=%u "
                 "coord3d=%u "
-                "coordType=%d "
+                "coordType=%u "
                 "coord3Type=%u "
                 "opcode=%s",
                 (unsigned long long)h,
