@@ -10717,7 +10717,8 @@ bool spirv_patch_stereo_fs(
                 uint32_t sop = ob.w[scan] & 0xffffu;
                 if (sw == 0 || scan + sw > ob.n)
                     break;
-                if (sop == SpvOpLoad && sw >= 4 && ob.w[scan + 2] == in[i + 3])
+                if ((sop == SpvOpLoad || sop == SpvOpSampledImage) &&
+                    sw >= 4 && ob.w[scan + 2] == in[i + 3])
                 {
                     sampled_type = ob.w[scan + 1];
                     break;
