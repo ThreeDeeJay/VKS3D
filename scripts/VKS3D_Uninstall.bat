@@ -1,14 +1,34 @@
 @echo off
 
 PushD "%~dp0"
-If not "%*"=="" (
-    Call VKS3D_Debug.cmd %*
+If not "%~1"=="" (
+    For %%I in (%*) do (
+        If "%%~xI"==".dll" (
+            ren "%%~I" "%%~nxI.bak" 1>>NUL 2>&1
+            if %errorLevel% neq 0 (
+                Echo Failed to rename "%%~nxI".
+                pause
+            )
+        ) else (
+            If "%%~xI"==".bak" (
+                del "%%~I" 1>>NUL 2>&1
+                if %errorLevel% neq 0 (
+                    Echo Failed to delete "%%~nxI".
+                    pause
+                )
+            ) else (
+                Call VKS3D_Debug.cmd %*
+            )
+        )
+    )
+    exit
 )
 
 <# :
 @echo off
 
 Echo Clearing environment variables required by VKS3D...
+setx DXVK_SHADER_CACHE "" 1>>NUL 2>&1
 setx DXVK_STATE_CACHE "" 1>>NUL 2>&1
 setx VKD3D_VULKAN_DEVICE "" 1>>NUL 2>&1
 setx VKD3D_SHADER_CACHE_PATH "" 1>>NUL 2>&1

@@ -211,6 +211,8 @@ typedef struct StereoConfig {
     bool                    multiview;
     bool                    shader_objects_mono;
     bool                    mono_ui;
+    bool                    mono_shadow;
+    bool                    mono_fullscreen_quad;
     bool                    sky_flatten;
     bool                    sky_extend;
     StereoProjectionMode    projection;
@@ -224,6 +226,7 @@ typedef struct StereoConfig {
     char                    hotkey_rate_decrease_modifier[64];
     char                    hotkey_save_settings[64];
     uint64_t                dyn_addr;   /* device address of StereoUBO (0 = bake offsets into shaders) */
+    bool                    nv3d_tracked_game;
 } StereoConfig;
 
 void stereo_config_init(StereoConfig *cfg);
