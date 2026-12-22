@@ -1638,7 +1638,6 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         if (sd->intercepted_storage[i] == pCreateInfo->image)
         {
             storage_match = true;
-            needs_upgrade = true;
         }
     }
     for (uint32_t i = 0; i < sd->upgraded_image_count; i++)
@@ -1657,6 +1656,8 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
     }
     if (!needs_upgrade)
        {
+        if (storage_match)
+            STEREO_LOG("STORAGE_VIEW_MONO image=%p viewType=%u layers=%u", (void *)(uintptr_t)pCreateInfo->image, pCreateInfo->viewType, pCreateInfo->subresourceRange.layerCount);
         STEREO_LOG(
             "VIEW_PASSTHROUGH image=%p fmt=%u aspect=0x%X viewType=%u layers=%u depthTracked=%u colorTracked=%u usage_unknown=1",
             (void*)(uintptr_t)pCreateInfo->image,
