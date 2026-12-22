@@ -4956,53 +4956,11 @@ uint32_t var)
         return false;
     }
     const FsVariableInfo *v = &s->vars[vi];
-    STEREO_LOG(
-        "FS_BINDING_INFO var=%u type=%u storage=%u set=%u binding=%u",
-        v->id,
-        v->type,
-        v->storage,
-        v->set,
-        v->binding);
-    STEREO_LOG(
-        "FS_BINDING_TYPE var=%u "
-        "storage=%u "
-        "type=%u "
-        "sampledImage=%u "
-        "n_img=%u",
-        v->id,
-        v->storage,
-        v->type,
-        s->n_img);
-    /*
-     * Input attachments are framebuffer attachments.
-     */
-    if (v->storage == SpvStorageClassInput)
+    if (v->storage != SpvStorageClassUniformConstant)
     {
         STEREO_LOG(
-            "FS_BINDING_INPUT_ATTACHMENT var=%u stereo=1",
-            var);
-        return true;
-    }
-    /*
-     * Deferred rendering attachments:
-     *
-     * set 0 binding 0 = depth/position
-     * set 0 binding 1 = normal
-     * set 0 binding 2 = albedo
-     * set 0 binding 3 = specular
-     * set 0 binding 4 = SSAO/deferred intermediate
-     *
-     * Existing array textures are material resources, not stereo
-     * render targets. Never append ViewIndex to their layer coordinates.
-     */
-    if (v->storage != SpvStorageClassUniformConstant ||
-        v->binding > 4)
-    {
-        STEREO_LOG(
-            "FS_BINDING_SKIP_STEREO var=%u set=%u binding=%u storage=%u reason=descriptor_layout",
+            "FS_BINDING_SKIP_STEREO var=%u storage=%u reason=not_descriptor",
             var,
-            v->set,
-            v->binding,
             v->storage);
         return false;
     }
@@ -5014,38 +4972,39 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D)
+        if (img->dim != SpvDim2D ||
+            img->sampled != 1 ||
+            (img->arrayed && !s->arrayed_layer_zero))
         {
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non2d",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u sampled=%u layer_zero=%u reason=image_semantics",
                 var,
                 img->id,
                 img->dim,
-                img->arrayed);
-            return false;
+                img->arrayed,
+                img->sampled,
+                s->arrayed_layer_zero);
+            continue;
         }
         stereo = true;
         STEREO_LOG(
-            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u arrayed=%u stereo=1 conversion=%u",
+            "FS_BINDING_IMAGE_CLASSIFY var=%u image=%u set=%u binding=%u dim=%u arrayed=%u sampled=%u stereo=1",
             var,
             img->id,
             v->set,
             v->binding,
+            img->dim,
             img->arrayed,
-            img->patchable);
+            img->sampled);
     }
     stereo = stereo && has_image;
     STEREO_LOG(
-        "FS_BINDING_RESULT "
-        "var=%u "
-        "storage=%u "
-        "set=%u "
-        "binding=%u "
-        "stereo=%u",
+        "FS_BINDING_RESULT var=%u storage=%u set=%u binding=%u has_image=%u stereo=%u",
         var,
         v->storage,
         v->set,
         v->binding,
+        has_image,
         stereo);
     return stereo;
 }
@@ -5059,7 +5018,7 @@ static uint32_t fs_result_type_of(FsScan *s,
     {
         uint32_t wc = in[i] >> 16;
         uint32_t op = in[i] & 0xffff;
-        if (!wc)
+        if (!wc || i + wc > in_c)
             break;
         if ((op == SpvOpCompositeConstruct ||
              op == SpvOpConstant ||
@@ -5071,7 +5030,26 @@ static uint32_t fs_result_type_of(FsScan *s,
              op == SpvOpCopyObject ||
              op == SpvOpBitcast ||
              op == SpvOpPhi ||
-             op == SpvOpImageFetch) &&
+             op == SpvOpImageFetch ||
+             op == SpvOpFAdd ||
+             op == SpvOpFSub ||
+             op == SpvOpFMul ||
+             op == SpvOpFDiv ||
+             op == SpvOpFRem ||
+             op == SpvOpFMod ||
+             op == SpvOpVectorTimesScalar ||
+             op == SpvOpVectorTimesMatrix ||
+             op == SpvOpMatrixTimesVector ||
+             op == SpvOpMatrixTimesMatrix ||
+             op == SpvOpSelect ||
+             op == SpvOpExtInst ||
+             op == SpvOpConvertFToS ||
+             op == SpvOpConvertFToU ||
+             op == SpvOpConvertSToF ||
+             op == SpvOpConvertUToF ||
+             op == SpvOpUConvert ||
+             op == SpvOpSConvert ||
+             op == SpvOpFConvert) &&
             wc >= 3 &&
             in[i + 2] == result_id)
         {
@@ -10592,6 +10570,7 @@ bool spirv_patch_stereo_fs(
                 descriptor_var,
                 in[i+2]);
             int image_dim = -1;
+            bool image_arrayed = false;
             int image_idx = -1;
             uint32_t loaded_image_type = 0;
             for (size_t scan = 5; scan < in_c;)
@@ -10637,6 +10616,7 @@ bool spirv_patch_stereo_fs(
                 if (sop == SpvOpTypeImage && sw >= 9 && in[scan + 1] == image_type_id)
                 {
                     image_dim = (int)in[scan + 3];
+                    image_arrayed = in[scan + 5] != 0;
                     break;
                 }
                 scan += sw;
@@ -10720,17 +10700,22 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
+            uint32_t expected_coord_count = projected_dref ? 3u :
+                ((image_arrayed && s.arrayed_layer_zero) ? 3u : 2u);
             if (!coord_vector_valid ||
                 coord_component_type != s.float_id ||
-                coord_component_count != (projected_dref ? 3u : 2u))
+                coord_component_count != expected_coord_count)
             {
                 STEREO_LOG(
-                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u projected=%u",
+                    "FS_SAMPLE_SKIP_COORD_TYPE coord=%u type=%u component=%u count=%u expected=%u projected=%u arrayed=%u layer_zero=%u",
                     coord_id,
                     coord_type,
                     coord_component_type,
                     coord_component_count,
-                    projected_dref);
+                    expected_coord_count,
+                    projected_dref,
+                    image_arrayed,
+                    s.arrayed_layer_zero);
                 sb_push_n(&ob, &in[i], wc);
                 if (in[i + 1] < id_bound)
                 {
