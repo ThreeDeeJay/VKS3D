@@ -14059,6 +14059,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         bool vs_pure_quad = false;
         bool vs_uv_quad = false;
         bool vs_matrix_ops = false;
+        bool procedural_sky = false;
+        bool flatten_sky = false;
+        bool force_sky_depth = false;
+        bool procedural_quad_pipeline = false;
         if (has_vs && vs_stage != ~0u) {
             StereoShaderCache vs_inline_tmp;
             StereoShaderCache *vs_cache = stereo_stage_spv(sd,&ci->pStages[vs_stage],&vs_inline_tmp);
@@ -14297,6 +14301,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     vs_uv_quad = vs_quad_fs && vs_has_user_output && !vs_has_v3_user_output && !vm.has_v2_position_input && !vm.has_direct_position_write && vm.location0_count == 2 && vm.screen_value_count == 2 && !vs_z_one_position;
                     vs_procedural_sky = vs_background && vs_quad_fs && !vs_z_one_position;
                     vs_pure_quad = vs_quad_fs && !vs_has_user_output;
+                    procedural_sky = vs_procedural_sky && sd->stereo.sky_extend;
+                    flatten_sky = vs_background && !vs_procedural_sky && sd->stereo.sky_flatten;
+                    force_sky_depth = flatten_sky || procedural_sky;
+                    procedural_quad_pipeline = vs_procedural_index_quad && has_fs && gpl_flags == 0 && has_dynamic_rendering && dynamic_color_count == 1 && dynamic_color0 != VK_FORMAT_UNDEFINED && dynamic_depth == VK_FORMAT_UNDEFINED && ci->pDepthStencilState == NULL && ci->pInputAssemblyState && ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && ci->pVertexInputState && ci->pVertexInputState->vertexBindingDescriptionCount == 0 && ci->pVertexInputState->vertexAttributeDescriptionCount == 0 && ci->pColorBlendState && ci->pColorBlendState->pAttachments && ci->pColorBlendState->attachmentCount == 1 && !ci->pColorBlendState->pAttachments[0].blendEnable && ci->pColorBlendState->pAttachments[0].colorWriteMask != 0;
                     STEREO_LOG(
                     "VS_ROUTE hash=%016llx fullscreen=%u quad_fs=%u screen_space=%u pure_quad=%u user_output=%u background=%u matrix=%u direct_pos=%u v2_pos=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vs_fullscreen,vs_quad_fs,vs_screen_space,vs_pure_quad,vs_has_user_output,vs_background,vm.has_matrix_ops,vm.has_direct_position_write,vm.has_v2_position_input);
                 STEREO_LOG("VS_ROUTE_DETAIL hash=%016llx vector_matrix=%u proj=%u buffer_var=%u vertex_attr=%u dot=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vm.has_vector_matrix_ops,vm.proj_found,vm.has_buffer_var,vm.has_vertex_attr,vm.dot_count);
@@ -15245,7 +15253,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             vs_stage != ~0u &&
             !disabled_vs[p] &&
             !vs_pure_quad &&
-            !(sd->stereo.mono_fullscreen_quad && (vs_quad_fs || vs_matrix_quad)))
+            !(sd->stereo.mono_fullscreen_quad && (vs_quad_fs || vs_matrix_quad) && !(force_sky_depth)))
         {
             StereoShaderCache inline_e;
             StereoShaderCache *e=cache_find(sd, ci->pStages[vs_stage].module);
@@ -15339,10 +15347,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 false,
                 false
             };
-            bool procedural_sky = vs_procedural_sky && sd->stereo.sky_extend;
-            bool flatten_sky = vs_background && !vs_procedural_sky && sd->stereo.sky_flatten;
-            bool force_sky_depth = flatten_sky || procedural_sky;
-            bool procedural_quad_pipeline = vs_procedural_index_quad && has_fs && gpl_flags == 0 && has_dynamic_rendering && dynamic_color_count == 1 && dynamic_color0 != VK_FORMAT_UNDEFINED && dynamic_depth == VK_FORMAT_UNDEFINED && ci->pDepthStencilState == NULL && ci->pInputAssemblyState && ci->pInputAssemblyState->topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && ci->pVertexInputState && ci->pVertexInputState->vertexBindingDescriptionCount == 0 && ci->pVertexInputState->vertexAttributeDescriptionCount == 0 && ci->pColorBlendState && ci->pColorBlendState->pAttachments && ci->pColorBlendState->attachmentCount == 1 && !ci->pColorBlendState->pAttachments[0].blendEnable && ci->pColorBlendState->pAttachments[0].colorWriteMask != 0;
             if (sd->stereo.mono_fullscreen_quad && procedural_quad_pipeline)
             {
                 STEREO_LOG("PROCEDURAL_QUAD_VS_SKIP p=%u procedural=%u color=%u depth=%u blend=%u",p,vs_procedural_index_quad,dynamic_color0,dynamic_depth,ci->pColorBlendState->pAttachments[0].blendEnable);
