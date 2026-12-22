@@ -11657,7 +11657,7 @@ bool spirv_patch_stereo_fs(
                 i += wc;
                 continue;
             }
-            if (!image_type_rewritten)
+            if (!image_type_rewritten && !fetch_image_arrayed)
             {
                 STEREO_LOG(
                     "FS_FETCH_SKIP_UNCONFIRMED image=%u descriptor=%u",
