@@ -569,6 +569,11 @@ typedef struct StereoFramebufferTrack {
 typedef struct StereoPipelineInfo
 {
     VkPipeline pipeline;
+    VkPipeline alternate_fs_pipeline;
+    VkBool32 has_alternate_fs_pipeline;
+    VkBool32 alternate_fs_valid;
+    uint32_t alternate_fs_set;
+    uint32_t alternate_fs_binding;
     VkRenderPass original_renderpass;
     VkRenderPass mv_renderpass;
     uint32_t stage_count;
@@ -692,6 +697,8 @@ typedef struct StereoDevice {
     uint32_t pipeline_info_capacity;
     /* -- CommandBuffer -> currently bound graphics pipeline -------- */
 #define MAX_CB_TRACK 4096
+#define MAX_TRACKED_BOUND_SETS 16
+#define MAX_DESCRIPTOR_IMAGE_BINDINGS 8192
     struct {
         VkCommandBuffer cb;
         VkPipeline pipeline;
@@ -700,6 +707,18 @@ typedef struct StereoDevice {
         VkFramebuffer framebuffer;
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
+    struct {
+        VkCommandBuffer cb;
+        VkDescriptorSet sets[MAX_TRACKED_BOUND_SETS];
+    } cb_descriptor_sets[MAX_CB_TRACK];
+    uint32_t cb_descriptor_set_count;
+    struct {
+        VkDescriptorSet set;
+        uint32_t binding;
+        VkBool32 all_upgraded;
+        VkBool32 valid;
+    } descriptor_image_bindings[MAX_DESCRIPTOR_IMAGE_BINDINGS];
+    uint32_t descriptor_image_binding_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
     uint32_t upgraded_image_count;
 } StereoDevice;
@@ -881,7 +900,10 @@ VKAPI_ATTR VkResult VKAPI_CALL stereo_GetSwapchainImagesKHR(VkDevice, VkSwapchai
 VKAPI_ATTR VkResult VKAPI_CALL stereo_AcquireNextImageKHR(VkDevice, VkSwapchainKHR, uint64_t, VkSemaphore, VkFence, uint32_t*);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_QueuePresentKHR(VkQueue, const VkPresentInfoKHR*);
 VKAPI_ATTR void     VKAPI_CALL stereo_DestroyImageView(VkDevice device, VkImageView imageView, const VkAllocationCallbacks *pAllocator);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_CmdBeginCommandBuffer(VkCommandBuffer commandBuffer, const VkCommandBufferBeginInfo *pBeginInfo);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_CmdResetCommandBuffer(VkCommandBuffer commandBuffer, VkCommandBufferResetFlags flags);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdBindPipeline(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipeline pipeline);
+VKAPI_ATTR void     VKAPI_CALL stereo_DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *pAllocator);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateRayTracingPipelinesKHR( VkDevice device, VkDeferredOperationKHR deferredOperation, VkPipelineCache pipelineCache, uint32_t createInfoCount, const VkRayTracingPipelineCreateInfoKHR *pCreateInfos, const VkAllocationCallbacks *pAllocator, VkPipeline *pPipelines);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdTraceRaysKHR( VkCommandBuffer commandBuffer, const VkStridedDeviceAddressRegionKHR *pRaygenShaderBindingTable, const VkStridedDeviceAddressRegionKHR *pMissShaderBindingTable, const VkStridedDeviceAddressRegionKHR *pHitShaderBindingTable, const VkStridedDeviceAddressRegionKHR *pCallableShaderBindingTable, uint32_t width, uint32_t height, uint32_t depth);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdDraw(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);

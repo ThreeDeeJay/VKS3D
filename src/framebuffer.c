@@ -44,6 +44,70 @@ static void stereo_overwrite_projection_binding(
     VkDescriptorSet ds,
     uint32_t binding);
 
+static uint32_t
+stereo_descriptor_binding_slot(StereoDevice *sd, VkDescriptorSet set, uint32_t binding, bool create)
+{
+    if (!sd || set == VK_NULL_HANDLE)
+        return UINT32_MAX;
+    for (uint32_t i = 0; i < sd->descriptor_image_binding_count; ++i)
+    {
+        if (sd->descriptor_image_bindings[i].valid &&
+            sd->descriptor_image_bindings[i].set == set &&
+            sd->descriptor_image_bindings[i].binding == binding)
+            return i;
+    }
+    if (!create || sd->descriptor_image_binding_count >= MAX_DESCRIPTOR_IMAGE_BINDINGS)
+        return UINT32_MAX;
+    uint32_t i = sd->descriptor_image_binding_count++;
+    sd->descriptor_image_bindings[i].set = set;
+    sd->descriptor_image_bindings[i].binding = binding;
+    sd->descriptor_image_bindings[i].all_upgraded = VK_FALSE;
+    sd->descriptor_image_bindings[i].valid = VK_TRUE;
+    return i;
+}
+
+static uint32_t
+stereo_command_descriptor_slot(StereoDevice *sd, VkCommandBuffer cb, bool create)
+{
+    if (!sd || cb == VK_NULL_HANDLE)
+        return UINT32_MAX;
+    for (uint32_t i = 0; i < sd->cb_descriptor_set_count; ++i)
+        if (sd->cb_descriptor_sets[i].cb == cb)
+            return i;
+    if (!create || sd->cb_descriptor_set_count >= MAX_CB_TRACK)
+        return UINT32_MAX;
+    uint32_t i = sd->cb_descriptor_set_count++;
+    memset(&sd->cb_descriptor_sets[i], 0, sizeof(sd->cb_descriptor_sets[i]));
+    sd->cb_descriptor_sets[i].cb = cb;
+    return i;
+}
+
+static VkPipeline
+stereo_select_draw_pipeline(StereoDevice *sd, VkCommandBuffer cb, VkPipeline pipeline)
+{
+    StereoPipelineInfo *info = find_pipeline_info(sd, pipeline);
+    if (!info || !info->has_alternate_fs_pipeline ||
+        info->alternate_fs_set >= MAX_TRACKED_BOUND_SETS ||
+        info->alternate_fs_binding == UINT32_MAX)
+        return pipeline;
+    uint32_t cb_slot = stereo_command_descriptor_slot(sd, cb, false);
+    if (cb_slot == UINT32_MAX)
+        return pipeline;
+    VkDescriptorSet set = sd->cb_descriptor_sets[cb_slot].sets[info->alternate_fs_set];
+    uint32_t binding_slot = stereo_descriptor_binding_slot(sd, set, info->alternate_fs_binding, false);
+    if (binding_slot == UINT32_MAX)
+        return pipeline;
+    bool upgraded = sd->descriptor_image_bindings[binding_slot].all_upgraded != VK_FALSE;
+    VkPipeline selected = upgraded ? pipeline : info->alternate_fs_pipeline;
+    if (selected != pipeline)
+        STEREO_LOG("PIPE_ALT_FS_SELECT cb=%p primary=%p selected=%p set=%p setIndex=%u binding=%u upgraded=0", (void *)cb, (void *)pipeline, (void *)selected, (void *)(uintptr_t)set, info->alternate_fs_set, info->alternate_fs_binding);
+    else
+        STEREO_LOG("PIPE_ALT_FS_SELECT cb=%p primary=%p selected=%p set=%p setIndex=%u binding=%u upgraded=1", (void *)cb, (void *)pipeline, (void *)selected, (void *)(uintptr_t)set, info->alternate_fs_set, info->alternate_fs_binding);
+    if (sd->real.CmdBindPipeline)
+        sd->real.CmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
+    return selected;
+}
+
 /* ── vkCreateFramebuffer ────────────────────────────────────────────────── */
 VKAPI_ATTR VkResult VKAPI_CALL
 stereo_CreateFramebuffer(
@@ -1812,12 +1876,13 @@ stereo_CmdDrawIndexed(
         return;
     VkPipeline pipe =
         lookup_bound_pipeline(sd, commandBuffer);
+    StereoPipelineInfo *info =
+        find_pipeline_info(sd, pipe);
+    pipe = stereo_select_draw_pipeline(sd, commandBuffer, pipe);
     VkRenderPass rp =
         lookup_bound_renderpass(sd, commandBuffer);
     VkFramebuffer fb =
         lookup_bound_framebuffer(sd, commandBuffer);
-    StereoPipelineInfo *info =
-        find_pipeline_info(sd, pipe);
     if (info)
     {
         STEREO_LOG(
@@ -1861,7 +1926,7 @@ stereo_CmdDrawIndexed(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
+    STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?(pipe == info->alternate_fs_pipeline ? 0 : info->patched_fs):0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
     sd->real.CmdDrawIndexed(
         commandBuffer,
         indexCount,
@@ -1885,12 +1950,13 @@ stereo_CmdDraw(
         return;
     VkPipeline pipe =
         lookup_bound_pipeline(sd, commandBuffer);
+    StereoPipelineInfo *info =
+        find_pipeline_info(sd, pipe);
+    pipe = stereo_select_draw_pipeline(sd, commandBuffer, pipe);
     VkRenderPass rp =
         lookup_bound_renderpass(sd, commandBuffer);
     VkFramebuffer fb =
         lookup_bound_framebuffer(sd, commandBuffer);
-    StereoPipelineInfo *info =
-        find_pipeline_info(sd, pipe);
     if (info)
     {
         STEREO_LOG(
@@ -1926,7 +1992,7 @@ stereo_CmdDraw(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=DIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u vertex_count=%u instance_count=%u first_vertex=%u first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,vertexCount,instanceCount,firstVertex,firstInstance);
+    STEREO_LOG("DRAW_TRACE type=DIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u vertex_count=%u instance_count=%u first_vertex=%u first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?(pipe == info->alternate_fs_pipeline ? 0 : info->patched_fs):0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,vertexCount,instanceCount,firstVertex,firstInstance);
     sd->real.CmdDraw(
         commandBuffer,
         vertexCount,
@@ -1949,12 +2015,13 @@ stereo_CmdDrawIndirect(
         return;
     VkPipeline pipe =
         lookup_bound_pipeline(sd, commandBuffer);
+    StereoPipelineInfo *info =
+        find_pipeline_info(sd, pipe);
+    pipe = stereo_select_draw_pipeline(sd, commandBuffer, pipe);
     VkRenderPass rp =
         lookup_bound_renderpass(sd, commandBuffer);
     VkFramebuffer fb =
         lookup_bound_framebuffer(sd, commandBuffer);
-    StereoPipelineInfo *info =
-        find_pipeline_info(sd, pipe);
     if (info)
     {
         STEREO_LOG(
@@ -1986,7 +2053,7 @@ stereo_CmdDrawIndirect(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u buffer=%p view_mask=0x%X has_multiview=%u offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    STEREO_LOG("DRAW_TRACE type=INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u buffer=%p view_mask=0x%X has_multiview=%u offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?(pipe == info->alternate_fs_pipeline ? 0 : info->patched_fs):0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
     sd->real.CmdDrawIndirect(
         commandBuffer,
         buffer,
@@ -2009,12 +2076,13 @@ stereo_CmdDrawIndexedIndirect(
         return;
     VkPipeline pipe =
         lookup_bound_pipeline(sd, commandBuffer);
+    StereoPipelineInfo *info =
+        find_pipeline_info(sd, pipe);
+    pipe = stereo_select_draw_pipeline(sd, commandBuffer, pipe);
     VkRenderPass rp =
         lookup_bound_renderpass(sd, commandBuffer);
     VkFramebuffer fb =
         lookup_bound_framebuffer(sd, commandBuffer);
-    StereoPipelineInfo *info =
-        find_pipeline_info(sd, pipe);
     if (info)
     {
     STEREO_LOG(
@@ -2046,7 +2114,7 @@ stereo_CmdDrawIndexedIndirect(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDEXED_INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    STEREO_LOG("DRAW_TRACE type=INDEXED_INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?(pipe == info->alternate_fs_pipeline ? 0 : info->patched_fs):0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
     sd->real.CmdDrawIndexedIndirect(
         commandBuffer,
         buffer,
@@ -2055,6 +2123,30 @@ stereo_CmdDrawIndexedIndirect(
         stride);
 }
 
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CmdBeginCommandBuffer(VkCommandBuffer commandBuffer, const VkCommandBufferBeginInfo *pBeginInfo)
+{
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.BeginCommandBuffer)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    uint32_t slot = stereo_command_descriptor_slot(sd, commandBuffer, true);
+    if (slot != UINT32_MAX)
+        memset(sd->cb_descriptor_sets[slot].sets, 0, sizeof(sd->cb_descriptor_sets[slot].sets));
+    return sd->real.BeginCommandBuffer(commandBuffer, pBeginInfo);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CmdResetCommandBuffer(VkCommandBuffer commandBuffer, VkCommandBufferResetFlags flags)
+{
+    StereoDevice *sd = find_any_device();
+    if (!sd || !sd->real.ResetCommandBuffer)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    uint32_t slot = stereo_command_descriptor_slot(sd, commandBuffer, false);
+    if (slot != UINT32_MAX)
+        memset(sd->cb_descriptor_sets[slot].sets, 0, sizeof(sd->cb_descriptor_sets[slot].sets));
+    return sd->real.ResetCommandBuffer(commandBuffer, flags);
+}
 
 static void stereo_overwrite_projection_binding(
     StereoDevice *sd,
@@ -2166,6 +2258,15 @@ stereo_UpdateDescriptorSets(
                 w->dstBinding,
                 (void *)(uintptr_t)view,
                 upgraded);
+            uint32_t state_slot = stereo_descriptor_binding_slot(sd, w->dstSet, w->dstBinding, true);
+            if (state_slot != UINT32_MAX)
+            {
+                if (j == 0)
+                    sd->descriptor_image_bindings[state_slot].all_upgraded = VK_TRUE;
+                if (!upgraded)
+                    sd->descriptor_image_bindings[state_slot].all_upgraded = VK_FALSE;
+                STEREO_LOG("DESC_VIEW_STATE set=%p binding=%u all_upgraded=%u", (void *)(uintptr_t)w->dstSet, w->dstBinding, sd->descriptor_image_bindings[state_slot].all_upgraded);
+            }
             if (upgraded)
             {
                 STEREO_LOG(
@@ -2175,6 +2276,17 @@ stereo_UpdateDescriptorSets(
                     w->descriptorType,
                     w->pImageInfo[j].imageLayout);
             }
+        }
+    }
+    for (uint32_t i = 0; i < descriptorCopyCount; ++i)
+    {
+        const VkCopyDescriptorSet *copy = &pDescriptorCopies[i];
+        uint32_t src_slot = stereo_descriptor_binding_slot(sd, copy->srcSet, copy->srcBinding, false);
+        uint32_t dst_slot = stereo_descriptor_binding_slot(sd, copy->dstSet, copy->dstBinding, true);
+        if (dst_slot != UINT32_MAX)
+        {
+            sd->descriptor_image_bindings[dst_slot].all_upgraded =
+                src_slot != UINT32_MAX ? sd->descriptor_image_bindings[src_slot].all_upgraded : VK_FALSE;
         }
     }
     sd->real.UpdateDescriptorSets(
@@ -2216,6 +2328,19 @@ stereo_CmdBindDescriptorSets(
     StereoDevice *sd = find_any_device();
     if (!sd)
         return;
+    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS && pDescriptorSets)
+    {
+        uint32_t cb_slot = stereo_command_descriptor_slot(sd, commandBuffer, true);
+        if (cb_slot != UINT32_MAX)
+        {
+            for (uint32_t i = 0; i < descriptorSetCount; ++i)
+            {
+                uint32_t set_index = firstSet + i;
+                if (set_index < MAX_TRACKED_BOUND_SETS)
+                    sd->cb_descriptor_sets[cb_slot].sets[set_index] = pDescriptorSets[i];
+            }
+        }
+    }
     if (sd->stereo.enabled &&
         pipelineBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS &&
         pDescriptorSets &&
