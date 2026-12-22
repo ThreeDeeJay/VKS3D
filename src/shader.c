@@ -5131,6 +5131,45 @@ fs_vector_type_info(
     return false;
 }
 
+/*
+ * Returns scalar type information for a vector component type.
+ * kind: 1=float, 2=signed integer, 3=unsigned integer, 0=unknown.
+ */
+static bool
+fs_scalar_type_info(
+    const uint32_t *spv,
+    size_t word_count,
+    uint32_t type_id,
+    uint32_t *kind,
+    uint32_t *bit_width)
+{
+    if (!spv || !type_id || !kind || !bit_width)
+        return false;
+    *kind = 0;
+    *bit_width = 0;
+    for (size_t i = 5; i < word_count;)
+    {
+        uint32_t wc = spv[i] >> 16;
+        uint32_t op = spv[i] & 0xffffu;
+        if (!wc || i + wc > word_count)
+            break;
+        if (op == SpvOpTypeFloat && wc >= 3 && spv[i + 1] == type_id)
+        {
+            *kind = 1;
+            *bit_width = spv[i + 2];
+            return true;
+        }
+        if (op == SpvOpTypeInt && wc >= 4 && spv[i + 1] == type_id)
+        {
+            *kind = spv[i + 3] ? 2u : 3u;
+            *bit_width = spv[i + 2];
+            return true;
+        }
+        i += wc;
+    }
+    return false;
+}
+
 static bool
 fs_should_patch_sample(
     const FsScan *s,
@@ -10389,6 +10428,11 @@ bool spirv_patch_stereo_fs(
             uint32_t coord_component_count = 0;
             bool coord_vector_valid =
                 fs_vector_type_info(in, in_c, coord_result_type, &coord_component_type, &coord_component_count);
+            uint32_t coord_scalar_kind = 0;
+            uint32_t coord_scalar_width = 0;
+            bool coord_scalar_valid =
+                coord_vector_valid &&
+                fs_scalar_type_info(in, in_c, coord_component_type, &coord_scalar_kind, &coord_scalar_width);
             STEREO_LOG(
                 "FS_COORD "
                 "coord=%u "
@@ -10396,13 +10440,19 @@ bool spirv_patch_stereo_fs(
                 "resultType=%u "
                 "component=%u "
                 "count=%u "
-                "valid=%u",
+                "valid=%u "
+                "scalarKind=%u "
+                "scalarWidth=%u "
+                "scalarValid=%u",
                 coord_id,
                 coord_type,
                 coord_result_type,
                 coord_component_type,
                 coord_component_count,
-                coord_vector_valid);
+                coord_vector_valid,
+                coord_scalar_kind,
+                coord_scalar_width,
+                coord_scalar_valid);
             uint32_t descriptor_var = 0;
             int load =
                 fs_find_load(
@@ -11867,18 +11917,29 @@ bool spirv_patch_stereo_fs(
             uint32_t diagnostic_component_count = 0;
             bool diagnostic_vector_valid =
                 fs_vector_type_info(in, in_c, diagnostic_coord_type, &diagnostic_component_type, &diagnostic_component_count);
+            uint32_t diagnostic_scalar_kind = 0;
+            uint32_t diagnostic_scalar_width = 0;
+            bool diagnostic_scalar_valid =
+                diagnostic_vector_valid &&
+                fs_scalar_type_info(in, in_c, diagnostic_component_type, &diagnostic_scalar_kind, &diagnostic_scalar_width);
             STEREO_LOG(
                 "FS_FETCH_COORD "
                 "coord=%u "
                 "type=%u "
                 "component=%u "
                 "count=%u "
-                "valid=%u",
+                "valid=%u "
+                "scalarKind=%u "
+                "scalarWidth=%u "
+                "scalarValid=%u",
                 coord_id,
                 diagnostic_coord_type,
                 diagnostic_component_type,
                 diagnostic_component_count,
-                diagnostic_vector_valid);
+                diagnostic_vector_valid,
+                diagnostic_scalar_kind,
+                diagnostic_scalar_width,
+                diagnostic_scalar_valid);
             STEREO_LOG(
                 "FS_FETCH_PATCH hash=%016llx image=%u descriptor=%u set=%u binding=%u",
                 (unsigned long long)h,
