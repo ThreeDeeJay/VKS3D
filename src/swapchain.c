@@ -1314,7 +1314,16 @@ stereo_DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks 
         stereo_mutex_lock(&sd->lock);
         remove_tracked_image(sd->intercepted_depth, &sd->intercepted_depth_count, image);
         remove_tracked_image(sd->intercepted_color, &sd->intercepted_color_count, image);
-        remove_tracked_image(sd->intercepted_storage, &sd->intercepted_storage_count, image);
+        for (uint32_t i = 0; i < sd->intercepted_storage_count; i++)
+        {
+            if (sd->intercepted_storage[i] == image)
+            {
+                uint32_t last = --sd->intercepted_storage_count;
+                sd->intercepted_storage[i] = sd->intercepted_storage[last];
+                sd->intercepted_storage_usage[i] = sd->intercepted_storage_usage[last];
+                break;
+            }
+        }
         remove_tracked_image(sd->upgraded_images, &sd->upgraded_image_count, image);
         stereo_mutex_unlock(&sd->lock);
     }
@@ -1552,8 +1561,9 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
             }
             if (!already_tracked)
             {
-                sd->intercepted_storage[
-                    sd->intercepted_storage_count++] = *pImage;
+                sd->intercepted_storage[sd->intercepted_storage_count] = *pImage;
+                sd->intercepted_storage_usage[sd->intercepted_storage_count] = pCreateInfo->usage;
+                sd->intercepted_storage_count++;
                 STEREO_LOG(
                     "STORAGE_TRACK count=%u image=%p usage=0x%08X",
                     sd->intercepted_storage_count,
@@ -1603,6 +1613,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
     bool depth_match = false;
     bool color_match = false;
     bool storage_match = false;
+    VkImageUsageFlags storage_usage = 0;
     for (uint32_t si = 0; si < sd->swapchain_count; si++) {
         StereoSwapchain *scc = &sd->swapchains[si];
         if (!scc->stereo_active || !scc->stereo_images) continue;
@@ -1638,6 +1649,10 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         if (sd->intercepted_storage[i] == pCreateInfo->image)
         {
             storage_match = true;
+            storage_usage = sd->intercepted_storage_usage[i];
+            if ((storage_usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
+                !(storage_usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+                needs_upgrade = true;
         }
     }
     for (uint32_t i = 0; i < sd->upgraded_image_count; i++)
@@ -1657,7 +1672,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
     if (!needs_upgrade)
        {
         if (storage_match)
-            STEREO_LOG("STORAGE_VIEW_MONO image=%p viewType=%u layers=%u", (void *)(uintptr_t)pCreateInfo->image, pCreateInfo->viewType, pCreateInfo->subresourceRange.layerCount);
+            STEREO_LOG("STORAGE_VIEW_MONO image=%p usage=0x%08X viewType=%u layers=%u", (void *)(uintptr_t)pCreateInfo->image, storage_usage, pCreateInfo->viewType, pCreateInfo->subresourceRange.layerCount);
         STEREO_LOG(
             "VIEW_PASSTHROUGH image=%p fmt=%u aspect=0x%X viewType=%u layers=%u depthTracked=%u colorTracked=%u usage_unknown=1",
             (void*)(uintptr_t)pCreateInfo->image,
@@ -1682,12 +1697,13 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         return r;
        }
     STEREO_LOG(
-        "UPGRADE_REASON image=%p swapchain=%u depth=%u color=%u storage=%u",
+        "UPGRADE_REASON image=%p swapchain=%u depth=%u color=%u storage=%u storage_usage=0x%08X",
         (void *)(uintptr_t)pCreateInfo->image,
         swapchain_match,
         depth_match,
         color_match,
-        storage_match);
+        storage_match,
+        storage_usage);
     VkImageViewCreateInfo upgraded = *pCreateInfo;
     if (upgraded.viewType == VK_IMAGE_VIEW_TYPE_2D)
         upgraded.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
