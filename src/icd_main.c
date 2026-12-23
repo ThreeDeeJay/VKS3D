@@ -372,10 +372,6 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdEndRendering);
     GDPA_WRAP("vkCmdEndRenderingKHR",
               stereo_CmdEndRendering);
-    GDPA_WRAP("vkBeginCommandBuffer",
-              stereo_CmdBeginCommandBuffer);
-    GDPA_WRAP("vkResetCommandBuffer",
-              stereo_CmdResetCommandBuffer);
     GDPA_WRAP("vkCmdBindPipeline",
               stereo_CmdBindPipeline);
     GDPA_WRAP("vkCmdDraw",
@@ -390,8 +386,6 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_UpdateDescriptorSets);
     GDPA_WRAP("vkCmdBindDescriptorSets",
               stereo_CmdBindDescriptorSets);
-    GDPA_WRAP("vkDestroyPipeline",
-              stereo_DestroyPipeline);
     GDPA_WRAP("vkCreateRenderPass",
               stereo_CreateRenderPass);
 #ifdef VK_KHR_create_renderpass2

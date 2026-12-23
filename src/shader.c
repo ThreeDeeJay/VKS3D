@@ -1178,31 +1178,6 @@ find_pipeline_info(
     return NULL;
 }
 
-VKAPI_ATTR void VKAPI_CALL
-stereo_DestroyPipeline(
-    VkDevice device,
-    VkPipeline pipeline,
-    const VkAllocationCallbacks *pAllocator)
-{
-    StereoDevice *sd = stereo_device_from_handle(device);
-    if (!sd || !sd->real.DestroyPipeline)
-        return;
-    for (uint32_t i = 0; i < sd->pipeline_info_count; ++i)
-    {
-        StereoPipelineInfo *info = &sd->pipeline_info[i];
-        if (info->pipeline != pipeline)
-            continue;
-        if (info->alternate_fs_pipeline && info->alternate_fs_pipeline != pipeline)
-            sd->real.DestroyPipeline(sd->real_device, info->alternate_fs_pipeline, pAllocator);
-        if (i + 1 < sd->pipeline_info_count)
-            memmove(&sd->pipeline_info[i], &sd->pipeline_info[i + 1],
-                (sd->pipeline_info_count - i - 1) * sizeof(sd->pipeline_info[0]));
-        --sd->pipeline_info_count;
-        break;
-    }
-    sd->real.DestroyPipeline(sd->real_device, pipeline, pAllocator);
-}
-
 VkPipeline
 lookup_bound_pipeline(
     StereoDevice *sd,
@@ -7386,42 +7361,6 @@ fs_prescan_module(
         s->n_load,
         s->n_function,
         s->n_call);
-    return true;
-}
-
-static bool
-fs_find_single_stereo_image_binding(
-    const uint32_t *words,
-    size_t word_count,
-    uint32_t *set_out,
-    uint32_t *binding_out)
-{
-    FsScan scan;
-    if (!fs_prescan_module(&scan, words, word_count))
-        return false;
-    uint32_t owner = 0;
-    uint32_t found_set = UINT32_MAX;
-    uint32_t found_binding = UINT32_MAX;
-    for (uint32_t i = 0; i < scan.n_img; ++i)
-    {
-        FsImageInfo *image = &scan.images[i];
-        int vi = fs_var_index(&scan, image->owner_var);
-        if (vi < 0 || image->dim != SpvDim2D || image->arrayed)
-            continue;
-        if (!fs_binding_is_stereo_attachment(&scan, image->owner_var))
-            continue;
-        if (owner && owner != image->owner_var)
-            return false;
-        owner = image->owner_var;
-        found_set = scan.vars[vi].set;
-        found_binding = scan.vars[vi].binding;
-    }
-    if (!owner || found_set == UINT32_MAX || found_binding == UINT32_MAX)
-        return false;
-    if (set_out)
-        *set_out = found_set;
-    if (binding_out)
-        *binding_out = found_binding;
     return true;
 }
 /*
@@ -15745,47 +15684,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     STEREO_LOG(
         "[PIPE AFTER DRIVER] res=%d",
         res);
-    VkPipeline *alternate_fs_pipelines = calloc(N, sizeof(*alternate_fs_pipelines));
-    uint32_t *alternate_fs_sets = calloc(N, sizeof(*alternate_fs_sets));
-    uint32_t *alternate_fs_bindings = calloc(N, sizeof(*alternate_fs_bindings));
-    if (res == VK_SUCCESS && alternate_fs_pipelines && alternate_fs_sets && alternate_fs_bindings)
-    {
-        for (uint32_t p = 0; p < N; ++p)
-        {
-            if (!tmp_fs_mod[p] || !infos[p].pStages || (pCI[p].flags & VK_PIPELINE_CREATE_LIBRARY_BIT_KHR))
-                continue;
-            uint32_t fs_index = UINT32_MAX;
-            VkShaderModule original_fs = VK_NULL_HANDLE;
-            for (uint32_t st = 0; st < pCI[p].stageCount; ++st)
-            {
-                if (pCI[p].pStages[st].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
-                {
-                    fs_index = st;
-                    original_fs = pCI[p].pStages[st].module;
-                    break;
-                }
-            }
-            StereoShaderCache *fs_cache = original_fs ? cache_find(sd, original_fs) : NULL;
-            if (fs_index == UINT32_MAX || !fs_cache ||
-                !fs_find_single_stereo_image_binding(fs_cache->spv, fs_cache->words,
-                    &alternate_fs_sets[p], &alternate_fs_bindings[p]))
-                continue;
-            VkPipelineShaderStageCreateInfo *alt_stages = malloc(infos[p].stageCount * sizeof(*alt_stages));
-            if (!alt_stages)
-                continue;
-            memcpy(alt_stages, infos[p].pStages, infos[p].stageCount * sizeof(*alt_stages));
-            alt_stages[fs_index].module = original_fs;
-            if (stereo_stage_inline_spv(&alt_stages[fs_index]))
-                alt_stages[fs_index].pNext = NULL;
-            VkGraphicsPipelineCreateInfo alt_ci = infos[p];
-            alt_ci.pStages = alt_stages;
-            VkResult alt_result = sd->real.CreateGraphicsPipelines(sd->real_device, pc, 1, &alt_ci, pAlloc, &alternate_fs_pipelines[p]);
-            STEREO_LOG("PIPE_ALT_FS_CREATE p=%u result=%d primary=%p alternate=%p set=%u binding=%u", p, alt_result, (void *)pP[p], alt_result == VK_SUCCESS ? (void *)alternate_fs_pipelines[p] : NULL, alternate_fs_sets[p], alternate_fs_bindings[p]);
-            free(alt_stages);
-            if (alt_result != VK_SUCCESS)
-                alternate_fs_pipelines[p] = VK_NULL_HANDLE;
-        }
-    }
     for (uint32_t p = 0; p < N; p++) {
         uint64_t created_gs_hash = 0;
         for (uint32_t s = 0; s < infos[p].stageCount; s++) {
@@ -15813,11 +15711,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (info)
             {
                 info->pipeline = pP[p];
-                info->alternate_fs_pipeline = alternate_fs_pipelines ? alternate_fs_pipelines[p] : VK_NULL_HANDLE;
-                info->has_alternate_fs_pipeline = info->alternate_fs_pipeline != VK_NULL_HANDLE;
-                info->alternate_fs_valid = info->has_alternate_fs_pipeline;
-                info->alternate_fs_set = alternate_fs_sets ? alternate_fs_sets[p] : UINT32_MAX;
-                info->alternate_fs_binding = alternate_fs_bindings ? alternate_fs_bindings[p] : UINT32_MAX;
                 info->original_renderpass =
                     pCI[p].renderPass;
                 info->mv_renderpass =
@@ -15925,7 +15818,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         free(tst[p]);
     }
     free(original_vs_hash);
-    free(alternate_fs_pipelines); free(alternate_fs_sets); free(alternate_fs_bindings);
     free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
     return res;
 }
