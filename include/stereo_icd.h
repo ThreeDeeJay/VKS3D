@@ -621,6 +621,7 @@ typedef struct StereoDevice {
     VkImage                intercepted_color[MAX_COLOR_IMAGES];
     uint32_t               intercepted_color_count;
     VkImage                intercepted_storage[MAX_COLOR_IMAGES];
+    VkImageUsageFlags      intercepted_storage_usage[MAX_COLOR_IMAGES];
     uint32_t               intercepted_storage_count;
     uint32_t               stereo_w, stereo_h;
     /* Upgraded image-view tracking for per-framebuffer multiview decision */
