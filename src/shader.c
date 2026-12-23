@@ -14524,7 +14524,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 if(ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0)
                 {
                     const VkPipelineColorBlendAttachmentState *ba=&ci->pColorBlendState->pAttachments[0];
-                    mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask!=0&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                    mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask==(VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT)&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
                 }
                 bool mono_ui_shared_screen_pipeline=vs_screen_space&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==13;
                 bool mono_ui_shared_screen_candidate=sd->stereo.mono_ui&&mono_ui_shared_screen_pipeline&&mono_ui_depth_disabled&&mono_ui_alpha_blend;
