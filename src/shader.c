@@ -14493,6 +14493,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                             STEREO_LOG("MONO_UI_BLEND hash=%016llx attachment=%u enable=%u src_color=%u dst_color=%u color_op=%u src_alpha=%u dst_alpha=%u alpha_op=%u write_mask=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ui_bi,ui_ba->blendEnable,ui_ba->srcColorBlendFactor,ui_ba->dstColorBlendFactor,ui_ba->colorBlendOp,ui_ba->srcAlphaBlendFactor,ui_ba->dstAlphaBlendFactor,ui_ba->alphaBlendOp,ui_ba->colorWriteMask);
                         }
                     }
+                    if(ci->pVertexInputState&&ci->pVertexInputState->pVertexBindingDescriptions)
+                    {
+                        for(uint32_t ui_b=0;ui_b<ci->pVertexInputState->vertexBindingDescriptionCount;ui_b++)
+                        {
+                            const VkVertexInputBindingDescription *ui_bd=&ci->pVertexInputState->pVertexBindingDescriptions[ui_b];
+                            STEREO_LOG("MONO_UI_BINDING hash=%016llx binding=%u stride=%u input_rate=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ui_bd->binding,ui_bd->stride,ui_bd->inputRate);
+                        }
+                    }
                 }
                 bool mono_ui_menu_background = false;
                 if (ci->pVertexInputState && ci->pVertexInputState->vertexAttributeDescriptionCount == 2 && ci->pVertexInputState->pVertexAttributeDescriptions && ci->pVertexInputState->vertexBindingDescriptionCount == 1)
