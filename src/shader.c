@@ -14474,11 +14474,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     "VS_ROUTE hash=%016llx fullscreen=%u quad_fs=%u screen_space=%u pure_quad=%u user_output=%u background=%u matrix=%u direct_pos=%u v2_pos=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vs_fullscreen,vs_quad_fs,vs_screen_space,vs_pure_quad,vs_has_user_output,vs_background,vm.has_matrix_ops,vm.has_direct_position_write,vm.has_v2_position_input);
                 STEREO_LOG("VS_ROUTE_DETAIL hash=%016llx vector_matrix=%u proj=%u buffer_var=%u vertex_attr=%u dot=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vm.has_vector_matrix_ops,vm.proj_found,vm.has_buffer_var,vm.has_vertex_attr,vm.dot_count);
                 }
-                StereoShaderCache mono_ui_fs_tmp;
-                StereoShaderCache *mono_ui_fs_cache=NULL;
-                if(has_fs&&fs_stage!=~0u)
-                    mono_ui_fs_cache=stereo_stage_spv(sd,&ci->pStages[fs_stage],&mono_ui_fs_tmp);
-                uint64_t mono_ui_fs_hash=mono_ui_fs_cache?hash_spv(mono_ui_fs_cache->spv,mono_ui_fs_cache->words):0;
                 if (sd->stereo.mono_ui)
                 {
                     STEREO_LOG("MONO_UI_PIPELINE hash=%016llx depth_state=%u depth_test=%u depth_write=%u depth_compare=%u topology=%u cull=%u front=%u bindings=%u attrs=%u subpass=%u blend_attachments=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ci->pDepthStencilState!=NULL,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:0,ci->pInputAssemblyState?ci->pInputAssemblyState->topology:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->cullMode:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->frontFace:UINT32_MAX,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:UINT32_MAX,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:UINT32_MAX,ci->subpass,ci->pColorBlendState?ci->pColorBlendState->attachmentCount:UINT32_MAX);
@@ -14496,22 +14491,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         {
                             const VkPipelineColorBlendAttachmentState *ui_ba = &ci->pColorBlendState->pAttachments[ui_bi];
                             STEREO_LOG("MONO_UI_BLEND hash=%016llx attachment=%u enable=%u src_color=%u dst_color=%u color_op=%u src_alpha=%u dst_alpha=%u alpha_op=%u write_mask=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ui_bi,ui_ba->blendEnable,ui_ba->srcColorBlendFactor,ui_ba->dstColorBlendFactor,ui_ba->colorBlendOp,ui_ba->srcAlphaBlendFactor,ui_ba->dstAlphaBlendFactor,ui_ba->alphaBlendOp,ui_ba->colorWriteMask);
-                        }
-                    }
-                    if(ci->pVertexInputState&&ci->pVertexInputState->pVertexBindingDescriptions)
-                    {
-                        for(uint32_t ui_b=0;ui_b<ci->pVertexInputState->vertexBindingDescriptionCount;ui_b++)
-                        {
-                            const VkVertexInputBindingDescription *ui_bd=&ci->pVertexInputState->pVertexBindingDescriptions[ui_b];
-                            STEREO_LOG("MONO_UI_BINDING hash=%016llx binding=%u stride=%u input_rate=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ui_bd->binding,ui_bd->stride,ui_bd->inputRate);
-                        }
-                    }
-                    STEREO_LOG("MONO_UI_FIXED vs_hash=%016llx fs_hash=%016llx primitive_restart=%u raster_discard=%u polygon_mode=%u depth_bias=%u line_width=%.3f samples=%u sample_shading=%u alpha_to_coverage=%u alpha_to_one=%u stencil_test=%u depth_bounds=%u logic_op_enable=%u logic_op=%u viewport_count=%u scissor_count=%u dynamic_count=%u render_pass=%u subpass=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)mono_ui_fs_hash,ci->pInputAssemblyState?ci->pInputAssemblyState->primitiveRestartEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->rasterizerDiscardEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->polygonMode:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->depthBiasEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->lineWidth:0.0f,ci->pMultisampleState?ci->pMultisampleState->rasterizationSamples:0,ci->pMultisampleState?ci->pMultisampleState->sampleShadingEnable:0,ci->pMultisampleState?ci->pMultisampleState->alphaToCoverageEnable:0,ci->pMultisampleState?ci->pMultisampleState->alphaToOneEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->stencilTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthBoundsTestEnable:0,ci->pColorBlendState?ci->pColorBlendState->logicOpEnable:0,ci->pColorBlendState?ci->pColorBlendState->logicOp:UINT32_MAX,ci->pViewportState?ci->pViewportState->viewportCount:UINT32_MAX,ci->pViewportState?ci->pViewportState->scissorCount:UINT32_MAX,ci->pDynamicState?ci->pDynamicState->dynamicStateCount:0,ci->renderPass!=VK_NULL_HANDLE,ci->subpass);
-                    if(ci->pDynamicState&&ci->pDynamicState->pDynamicStates)
-                    {
-                        for(uint32_t ui_d=0;ui_d<ci->pDynamicState->dynamicStateCount;ui_d++)
-                        {
-                            STEREO_LOG("MONO_UI_DYNAMIC vs_hash=%016llx fs_hash=%016llx state=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)mono_ui_fs_hash,ci->pDynamicState->pDynamicStates[ui_d]);
                         }
                     }
                 }
@@ -14537,39 +14516,11 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 if(ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0)
                 {
                     const VkPipelineColorBlendAttachmentState *ba=&ci->pColorBlendState->pAttachments[0];
-                    mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask==(VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT)&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                    mono_ui_alpha_blend=ba->blendEnable&&ba->colorWriteMask!=0&&ba->srcColorBlendFactor==VK_BLEND_FACTOR_SRC_ALPHA&&ba->dstColorBlendFactor==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
                 }
                 bool mono_ui_shared_screen_pipeline=vs_screen_space&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==13;
                 bool mono_ui_shared_screen_candidate=sd->stereo.mono_ui&&mono_ui_shared_screen_pipeline&&mono_ui_depth_disabled&&mono_ui_alpha_blend;
                 bool mono_ui_passthrough_pipeline=ci->pDepthStencilState&&!ci->pDepthStencilState->depthTestEnable&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==3&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&mono_ui_alpha_blend;
-                bool mono_ui_passthrough_attrs=false;
-                if(ci->pVertexInputState&&ci->pVertexInputState->pVertexAttributeDescriptions&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==3)
-                {
-                    bool has_position=false;
-                    bool has_color=false;
-                    bool has_texcoord=false;
-                    for(uint32_t ui_a=0;ui_a<ci->pVertexInputState->vertexAttributeDescriptionCount;ui_a++)
-                    {
-                        const VkVertexInputAttributeDescription *ui_ad=&ci->pVertexInputState->pVertexAttributeDescriptions[ui_a];
-                        if(ui_ad->location==0&&ui_ad->binding==0&&ui_ad->format==VK_FORMAT_R32G32B32_SFLOAT&&ui_ad->offset==0)has_position=true;
-                        if(ui_ad->location==1&&ui_ad->binding==0&&ui_ad->format==VK_FORMAT_B8G8R8A8_UNORM&&ui_ad->offset==12)has_color=true;
-                        if(ui_ad->location==2&&ui_ad->binding==0&&ui_ad->offset==16)has_texcoord=true;
-                    }
-                    mono_ui_passthrough_attrs=has_position&&has_color&&has_texcoord;
-                }
-                bool mono_ui_passthrough_ui_candidate=sd->stereo.mono_ui&&!has_gs&&mono_ui_depth_disabled&&mono_ui_alpha_blend&&mono_ui_passthrough_attrs&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-                STEREO_LOG("MONO_UI_PASSTHROUGH_PIPELINE hash=%016llx candidate=%u depth_disabled=%u alpha_blend=%u attrs=%u topology=%u bindings=%u attribute_count=%u blend=%u depth_test=%u depth_write=%u",
-                    (unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),
-                    mono_ui_passthrough_ui_candidate,
-                    mono_ui_depth_disabled,
-                    mono_ui_alpha_blend,
-                    mono_ui_passthrough_attrs,
-                    ci->pInputAssemblyState?ci->pInputAssemblyState->topology:UINT32_MAX,
-                    ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:UINT32_MAX,
-                    ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:UINT32_MAX,
-                    ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:0,
-                    ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,
-                    ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0);
                 bool mono_ui_passthrough_vs=vm.exec_model==SpvExecVertex&&vm.pos_is_block&&vm.has_v2_position_input&&!vm.has_matrix_ops&&!vm.has_vector_matrix_ops&&!vm.proj_found&&vm.dot_count==0&&!vm.has_direct_position_write&&!vm.has_emit_vertex&&vm.screen_has_zw_use;
                 bool mono_ui_always_depth_attrs=false;
                 if(ci->pVertexInputState&&ci->pVertexInputState->pVertexAttributeDescriptions&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==3)
@@ -14647,11 +14598,11 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 STEREO_LOG("MONO_UI_UNPROJECTED hash=%016llx unprojected=%u buffer_var=%u vertex_attr=%u matrix=%u dots=%u depth_disabled=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),mono_ui_unprojected_vs,vm.has_buffer_var,vm.has_vertex_attr,vm.has_matrix_ops,vm.dot_count,mono_ui_depth_disabled);
                 bool mono_ui_vs_candidate=sd->stereo.mono_ui&&(mono_ui_shared_screen_candidate||(mono_ui_depth_disabled&&((vs_screen_space&&!mono_ui_shared_screen_pipeline)||(mono_ui_menu_background&&vs_quad_fs&&!vm.has_matrix_ops&&!vm.has_direct_position_write)||mono_ui_unprojected_vs))||(mono_ui_passthrough_vs&&mono_ui_passthrough_pipeline)||(mono_ui_always_depth_vs&&mono_ui_always_depth_ui_state)||mono_ui_multistream_candidate);
                 STEREO_LOG("PIPELINE_UI_GATE hash=%016llx gs_hash=%016llx mono_ui=%u has_gs=%u gs_inputs=%u gs_signature=%u gs_state=%u gs_skip=%u vs_skip=%u depth_test=%u depth_write=%u bindings=%u attrs=%u screen_space=%u shared_screen=%u shared_screen_candidate=%u menu_bg=%u quad_fs=%u matrix=%u direct_pos=%u passthrough_vs=%u passthrough_pipeline=%u alpha_blend=%u always_depth_vs=%d always_depth_pipeline=%d always_depth_attrs=%d depth_compare=%d cull=%d blend0=%d index_attrs=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,sd->stereo.mono_ui,has_gs,gs_input_count,mono_ui_gs_signature,mono_ui_gs_pipeline_state,mono_ui_gs_candidate,mono_ui_vs_candidate,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,vs_screen_space,mono_ui_shared_screen_pipeline,mono_ui_shared_screen_candidate,mono_ui_menu_background,vs_quad_fs,vm.has_matrix_ops,vm.has_direct_position_write,mono_ui_passthrough_vs,mono_ui_passthrough_pipeline,mono_ui_alpha_blend,mono_ui_always_depth_vs,mono_ui_always_depth_pipeline,mono_ui_always_depth_attrs,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:-1,ci->pRasterizationState?ci->pRasterizationState->cullMode:VK_CULL_MODE_FLAG_BITS_MAX_ENUM,ci->pColorBlendState&&ci->pColorBlendState->pAttachments&&ci->pColorBlendState->attachmentCount>0?ci->pColorBlendState->pAttachments[0].blendEnable:-1,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0);
-                if(mono_ui_gs_candidate||mono_ui_vs_candidate||mono_ui_passthrough_ui_candidate)
+                if(mono_ui_gs_candidate||mono_ui_vs_candidate)
                 {
                         STEREO_LOG("PIPELINE_UI_CANDIDATE hash=%016llx gs_hash=%016llx gs_inputs=%u gs_candidate=%u screen_space=%u depth_test=%u depth_write=%u depth_compare=%u topology=%u cull=%u front=%u bindings=%u attrs=%u subpass=%u matrix=%u vmatrix=%u v2pos=%u dots=%u",
                             (unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,gs_input_count,mono_ui_gs_candidate,vs_screen_space,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthCompareOp:0,ci->pInputAssemblyState?ci->pInputAssemblyState->topology:0,ci->pRasterizationState?ci->pRasterizationState->cullMode:0,ci->pRasterizationState?ci->pRasterizationState->frontFace:0,ci->pVertexInputState?ci->pVertexInputState->vertexBindingDescriptionCount:0,ci->pVertexInputState?ci->pVertexInputState->vertexAttributeDescriptionCount:0,ci->subpass,vm.has_matrix_ops,vm.has_vector_matrix_ops,vm.has_v2_position_input,vm.dot_count);
-                        STEREO_LOG("PIPELINE_UI_SKIP hash=%016llx gs_hash=%016llx gs_inputs=%u gs_skip=%u vs_skip=%u passthrough_ui=%u screen_space=%u depth_test=%u depth_write=%u matrix=%u vmatrix=%u v2pos=%u dots=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,gs_input_count,mono_ui_gs_candidate,mono_ui_vs_candidate,mono_ui_passthrough_ui_candidate,vs_screen_space,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,vm.has_matrix_ops,vm.has_vector_matrix_ops,vm.has_v2_position_input,vm.dot_count);
+                        STEREO_LOG("PIPELINE_UI_SKIP hash=%016llx gs_hash=%016llx gs_inputs=%u gs_skip=%u screen_space=%u depth_test=%u depth_write=%u matrix=%u vmatrix=%u v2pos=%u dots=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)gs_hash,gs_input_count,mono_ui_gs_candidate,vs_screen_space,ci->pDepthStencilState?ci->pDepthStencilState->depthTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthWriteEnable:0,vm.has_matrix_ops,vm.has_vector_matrix_ops,vm.has_v2_position_input,vm.dot_count);
                         goto PIPE_DECISION_CONTINUE;
                     }
                 free_spv_provenance(&vm);
@@ -14692,7 +14643,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
         }
         STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_v2_input_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_v2_input_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
-        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
+        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module) ? cache_find(sd,ci->pStages[fs_stage].module)->words : 0) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
         if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && fs_v2_input_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
