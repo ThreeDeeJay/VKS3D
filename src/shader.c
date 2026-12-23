@@ -15254,7 +15254,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             vs_stage != ~0u &&
             !disabled_vs[p] &&
             !vs_pure_quad &&
-            !((vs_quad_fs || vs_matrix_quad) && !force_sky_depth))
+            !(sd->stereo.mono_fullscreen_quad && (vs_quad_fs || vs_matrix_quad) && !(force_sky_depth)))
         {
             StereoShaderCache inline_e;
             StereoShaderCache *e=cache_find(sd, ci->pStages[vs_stage].module);
