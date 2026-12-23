@@ -5003,14 +5003,19 @@ uint32_t var)
         if (img->owner_var != var)
             continue;
         has_image = true;
-        if (img->dim != SpvDim2D || img->arrayed)
+        bool arrayed_stereo_binding =
+            v->set == 1 && v->binding <= 1;
+        if (img->dim != SpvDim2D ||
+            (img->arrayed && !arrayed_stereo_binding))
         {
             STEREO_LOG(
-                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u reason=non_stereo_image",
+                "FS_BINDING_SKIP_STEREO var=%u image=%u dim=%u arrayed=%u set=%u binding=%u reason=non_stereo_image",
                 var,
                 img->id,
                 img->dim,
-                img->arrayed);
+                img->arrayed,
+                v->set,
+                v->binding);
             return false;
         }
         stereo = true;
