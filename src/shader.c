@@ -3402,27 +3402,62 @@ bool spirv_patch_stereo_vertex(
      * - entry point classification
      */
     spv_scan(&m);
-    if (cfg && cfg->mono_shadow &&
-        dbg && dbg->stage == (uint32_t)VK_SHADER_STAGE_VERTEX_BIT &&
-        dbg->is_multiview &&
-        dbg->has_dynamic_rendering &&
-        dbg->color_attachment_count == 1 &&
-        dbg->color_attachment0_format == VK_FORMAT_R32_SFLOAT &&
-        dbg->depth_attachment_format == VK_FORMAT_UNDEFINED &&
-        !dbg->depth_test_enable &&
-        !dbg->depth_write_enable &&
-        m.exec_model == SpvExecVertex &&
-        m.pos_var &&
-        spv_has_six_float_clip_distance_output(m.words, m.count))
+    bool mono_shadow_cfg = cfg && cfg->mono_shadow;
+    bool mono_shadow_dbg = dbg != NULL;
+    bool mono_shadow_stage = mono_shadow_dbg && dbg->stage == (uint32_t)VK_SHADER_STAGE_VERTEX_BIT;
+    bool mono_shadow_multiview = mono_shadow_dbg && dbg->is_multiview;
+    bool mono_shadow_dynamic = mono_shadow_dbg && dbg->has_dynamic_rendering;
+    bool mono_shadow_color_count = mono_shadow_dbg && dbg->color_attachment_count == 1;
+    bool mono_shadow_color_format = mono_shadow_dbg && dbg->color_attachment0_format == VK_FORMAT_R32_SFLOAT;
+    bool mono_shadow_depth_format = mono_shadow_dbg && dbg->depth_attachment_format == VK_FORMAT_UNDEFINED;
+    bool mono_shadow_depth_test = mono_shadow_dbg && !dbg->depth_test_enable;
+    bool mono_shadow_depth_write = mono_shadow_dbg && !dbg->depth_write_enable;
+    bool mono_shadow_exec_model = m.exec_model == SpvExecVertex;
+    bool mono_shadow_position = m.pos_var != 0;
+    bool mono_shadow_clip_distance = spv_has_six_float_clip_distance_output(m.words, m.count);
+    bool mono_shadow_clip_candidate =
+        mono_shadow_cfg &&
+        mono_shadow_dbg &&
+        mono_shadow_stage &&
+        mono_shadow_multiview &&
+        mono_shadow_dynamic &&
+        mono_shadow_color_count &&
+        mono_shadow_color_format &&
+        mono_shadow_depth_format &&
+        mono_shadow_depth_test &&
+        mono_shadow_depth_write &&
+        mono_shadow_exec_model &&
+        mono_shadow_position &&
+        mono_shadow_clip_distance;
+    STEREO_LOG(
+        "MONO_SHADOW_CLIP_DISTANCE_SKIP pipeline=%u candidate=%u cfg=%u dbg=%u stage=%u multiview=%u dynamic=%u color_count=%u color_format=%u depth_format=%u depth_test_disabled=%u depth_write_disabled=%u exec_model=%u position=%u clip_distance=%u actual_stage=%u actual_exec=%d actual_pos=%u actual_view=%u actual_dynamic=%u actual_colors=%u actual_color0=%u actual_depth=%u actual_depth_test=%u actual_depth_write=%u",
+        mono_shadow_dbg ? dbg->pipeline_index : UINT32_MAX,
+        mono_shadow_clip_candidate,
+        mono_shadow_cfg,
+        mono_shadow_dbg,
+        mono_shadow_stage,
+        mono_shadow_multiview,
+        mono_shadow_dynamic,
+        mono_shadow_color_count,
+        mono_shadow_color_format,
+        mono_shadow_depth_format,
+        mono_shadow_depth_test,
+        mono_shadow_depth_write,
+        mono_shadow_exec_model,
+        mono_shadow_position,
+        mono_shadow_clip_distance,
+        mono_shadow_dbg ? dbg->stage : UINT32_MAX,
+        m.exec_model,
+        m.pos_var,
+        mono_shadow_dbg ? dbg->is_multiview : 0,
+        mono_shadow_dbg ? dbg->has_dynamic_rendering : 0,
+        mono_shadow_dbg ? dbg->color_attachment_count : 0,
+        mono_shadow_dbg ? dbg->color_attachment0_format : 0,
+        mono_shadow_dbg ? dbg->depth_attachment_format : 0,
+        mono_shadow_dbg ? dbg->depth_test_enable : 0,
+        mono_shadow_dbg ? dbg->depth_write_enable : 0);
+    if (mono_shadow_clip_candidate)
     {
-        STEREO_LOG(
-            "MONO_SHADOW_CLIP_DISTANCE_SKIP pipeline=%u color_count=%u color0=%u depth=%u depth_test=%u depth_write=%u",
-            dbg->pipeline_index,
-            dbg->color_attachment_count,
-            dbg->color_attachment0_format,
-            dbg->depth_attachment_format,
-            dbg->depth_test_enable,
-            dbg->depth_write_enable);
         free_spv_provenance(&m);
         return false;
     }
@@ -14996,14 +15031,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             size_t pc2 = 0;
             StereoDebugCtx *dbgM = &dbg_out[p];
             *dbgM = (StereoDebugCtx){
-                p,
-                ci->renderPass,
-                in_mv_rp,
-                (uint32_t)VK_SHADER_STAGE_MESH_BIT_EXT,
-                0,
-                0,
-                false,
-                false
+                .pipeline_index = p,
+                .render_pass = ci->renderPass,
+                .is_multiview = in_mv_rp,
+                .stage = (uint32_t)VK_SHADER_STAGE_MESH_BIT_EXT,
+                .proj_set = UINT32_MAX,
+                .proj_binding = UINT32_MAX,
+                .proj_member_mask = UINT32_MAX,
+                .proj_var = UINT32_MAX
             };
             if (stereo_skip_shader_patch(spv_hash))
             {
@@ -15139,14 +15174,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             size_t pc2 = 0;
             StereoDebugCtx *dbgG = &dbg_out[p];
             *dbgG = (StereoDebugCtx){
-                p,
-                ci->renderPass,
-                in_mv_rp,
-                (uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT,
-                0,
-                0,
-                false,
-                false
+                .pipeline_index = p,
+                .render_pass = ci->renderPass,
+                .is_multiview = in_mv_rp,
+                .stage = (uint32_t)VK_SHADER_STAGE_GEOMETRY_BIT,
+                .proj_set = UINT32_MAX,
+                .proj_binding = UINT32_MAX,
+                .proj_member_mask = UINT32_MAX,
+                .proj_var = UINT32_MAX
             };
             uint32_t disabled_emit_count = 0;
             bool shader_disabled = stereo_shader_is_disabled(spv_hash);
