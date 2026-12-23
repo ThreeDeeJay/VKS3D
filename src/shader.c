@@ -3408,7 +3408,7 @@ bool spirv_patch_stereo_vertex(
     bool mono_shadow_multiview = mono_shadow_dbg && dbg->is_multiview;
     bool mono_shadow_dynamic = mono_shadow_dbg && dbg->has_dynamic_rendering;
     bool mono_shadow_color_count = mono_shadow_dbg && dbg->color_attachment_count == 1;
-    bool mono_shadow_color_format = mono_shadow_dbg && dbg->color_attachment0_format == VK_FORMAT_R32_SFLOAT;
+    bool mono_shadow_color_format = mono_shadow_dbg && dbg->color_attachment0_format != VK_FORMAT_UNDEFINED;
     bool mono_shadow_depth_format = mono_shadow_dbg && dbg->depth_attachment_format == VK_FORMAT_UNDEFINED;
     bool mono_shadow_depth_test = mono_shadow_dbg && !dbg->depth_test_enable;
     bool mono_shadow_depth_write = mono_shadow_dbg && !dbg->depth_write_enable;
