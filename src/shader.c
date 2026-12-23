@@ -1362,6 +1362,13 @@ typedef struct StereoDebugCtx {
     uint32_t proj_var;
     bool has_matrix_ops;
     bool direct_position_write;
+    bool has_dynamic_rendering;
+    uint32_t color_attachment_count;
+    VkFormat color_attachment0_format;
+    VkFormat depth_attachment_format;
+    VkBool32 depth_test_enable;
+    VkBool32 depth_write_enable;
+    VkPrimitiveTopology topology;
 } StereoDebugCtx;
 
 static uint32_t
@@ -3246,6 +3253,104 @@ static bool spv_vs_uniform_fma_position_signature(const uint32_t *w,size_t count
     return extinst_count==3&&fmul_count==1&&shuffle_count==4&&shuffle_mask==0xF&&composite_count==4&&bitcast_count==4;
 }
 
+static bool
+spv_has_six_float_clip_distance_output(const uint32_t *words, size_t count)
+{
+    if (!words || count < 5)
+        return false;
+    uint32_t clip_var = 0;
+    for (size_t i = 5; i < count; )
+    {
+        uint32_t op = words[i] & 0xffffu;
+        uint32_t wc = words[i] >> 16;
+        if (!wc || i + wc > count)
+            break;
+        if (op == SpvOpDecorate && wc >= 4 &&
+            words[i + 2] == SpvDecorationBuiltIn &&
+            words[i + 3] == SpvBuiltInClipDistance)
+        {
+            clip_var = words[i + 1];
+            break;
+        }
+        i += wc;
+    }
+    if (!clip_var)
+        return false;
+    uint32_t pointer_type = 0;
+    for (size_t i = 5; i < count; )
+    {
+        uint32_t op = words[i] & 0xffffu;
+        uint32_t wc = words[i] >> 16;
+        if (!wc || i + wc > count)
+            break;
+        if (op == SpvOpVariable && wc >= 4 &&
+            words[i + 2] == clip_var &&
+            words[i + 3] == SpvStorageClassOutput)
+        {
+            pointer_type = words[i + 1];
+            break;
+        }
+        i += wc;
+    }
+    if (!pointer_type)
+        return false;
+    uint32_t array_type = 0;
+    for (size_t i = 5; i < count; )
+    {
+        uint32_t op = words[i] & 0xffffu;
+        uint32_t wc = words[i] >> 16;
+        if (!wc || i + wc > count)
+            break;
+        if (op == SpvOpTypePointer && wc >= 4 &&
+            words[i + 1] == pointer_type &&
+            words[i + 2] == SpvStorageClassOutput)
+        {
+            array_type = words[i + 3];
+            break;
+        }
+        i += wc;
+    }
+    if (!array_type)
+        return false;
+    uint32_t element_type = 0;
+    uint32_t length_id = 0;
+    for (size_t i = 5; i < count; )
+    {
+        uint32_t op = words[i] & 0xffffu;
+        uint32_t wc = words[i] >> 16;
+        if (!wc || i + wc > count)
+            break;
+        if (op == SpvOpTypeArray && wc >= 4 &&
+            words[i + 1] == array_type)
+        {
+            element_type = words[i + 2];
+            length_id = words[i + 3];
+            break;
+        }
+        i += wc;
+    }
+    if (!element_type || !length_id)
+        return false;
+    bool float32 = false;
+    uint32_t array_length = 0;
+    for (size_t i = 5; i < count; )
+    {
+        uint32_t op = words[i] & 0xffffu;
+        uint32_t wc = words[i] >> 16;
+        if (!wc || i + wc > count)
+            break;
+        if (op == SpvOpTypeFloat && wc >= 3 &&
+            words[i + 1] == element_type &&
+            words[i + 2] == 32)
+            float32 = true;
+        if (op == SpvOpConstant && wc >= 4 &&
+            words[i + 2] == length_id)
+            array_length = words[i + 3];
+        i += wc;
+    }
+    return float32 && array_length == 6;
+}
+
 /* ── Public patcher ──────────────────────────────────────────────────────── */
 bool spirv_patch_stereo_vertex(
     const StereoConfig *cfg,
@@ -3297,6 +3402,30 @@ bool spirv_patch_stereo_vertex(
      * - entry point classification
      */
     spv_scan(&m);
+    if (cfg && cfg->mono_shadow &&
+        dbg && dbg->stage == (uint32_t)VK_SHADER_STAGE_VERTEX_BIT &&
+        dbg->is_multiview &&
+        dbg->has_dynamic_rendering &&
+        dbg->color_attachment_count == 1 &&
+        dbg->color_attachment0_format == VK_FORMAT_R32_SFLOAT &&
+        dbg->depth_attachment_format == VK_FORMAT_UNDEFINED &&
+        !dbg->depth_test_enable &&
+        !dbg->depth_write_enable &&
+        m.exec_model == SpvExecVertex &&
+        m.pos_var &&
+        spv_has_six_float_clip_distance_output(m.words, m.count))
+    {
+        STEREO_LOG(
+            "MONO_SHADOW_CLIP_DISTANCE_SKIP pipeline=%u color_count=%u color0=%u depth=%u depth_test=%u depth_write=%u",
+            dbg->pipeline_index,
+            dbg->color_attachment_count,
+            dbg->color_attachment0_format,
+            dbg->depth_attachment_format,
+            dbg->depth_test_enable,
+            dbg->depth_write_enable);
+        free_spv_provenance(&m);
+        return false;
+    }
     STEREO_LOG(
         "VS_SCAN bound=%u it=%u ptr_in_int=%u view=%u",
         m.bound,
@@ -15339,14 +15468,23 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 e->words);
             StereoDebugCtx *dbgB = &dbg_out[p];
             *dbgB = (StereoDebugCtx){
-                p,
-                ci->renderPass,
-                in_mv_rp,
-                (uint32_t)VK_SHADER_STAGE_VERTEX_BIT,
-                0,
-                9,
-                false,
-                false
+                .pipeline_index = p,
+                .render_pass = ci->renderPass,
+                .is_multiview = in_mv_rp,
+                .stage = (uint32_t)VK_SHADER_STAGE_VERTEX_BIT,
+                .vertex_binding_count = ci->pVertexInputState ? ci->pVertexInputState->vertexBindingDescriptionCount : 0,
+                .is_quad = 9,
+                .proj_set = UINT32_MAX,
+                .proj_binding = UINT32_MAX,
+                .proj_member_mask = UINT32_MAX,
+                .proj_var = UINT32_MAX,
+                .has_dynamic_rendering = has_dynamic_rendering,
+                .color_attachment_count = dynamic_color_count,
+                .color_attachment0_format = dynamic_color_count ? dynamic_color0 : VK_FORMAT_UNDEFINED,
+                .depth_attachment_format = dynamic_depth,
+                .depth_test_enable = ci->pDepthStencilState ? ci->pDepthStencilState->depthTestEnable : VK_FALSE,
+                .depth_write_enable = ci->pDepthStencilState ? ci->pDepthStencilState->depthWriteEnable : VK_FALSE,
+                .topology = ci->pInputAssemblyState ? ci->pInputAssemblyState->topology : VK_PRIMITIVE_TOPOLOGY_MAX_ENUM
             };
             if (sd->stereo.mono_fullscreen_quad && procedural_quad_pipeline)
             {
