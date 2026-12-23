@@ -14473,6 +14473,11 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     STEREO_LOG(
                     "VS_ROUTE hash=%016llx fullscreen=%u quad_fs=%u screen_space=%u pure_quad=%u user_output=%u background=%u matrix=%u direct_pos=%u v2_pos=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vs_fullscreen,vs_quad_fs,vs_screen_space,vs_pure_quad,vs_has_user_output,vs_background,vm.has_matrix_ops,vm.has_direct_position_write,vm.has_v2_position_input);
                 STEREO_LOG("VS_ROUTE_DETAIL hash=%016llx vector_matrix=%u proj=%u buffer_var=%u vertex_attr=%u dot=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),vm.has_vector_matrix_ops,vm.proj_found,vm.has_buffer_var,vm.has_vertex_attr,vm.dot_count);
+                StereoShaderCache mono_ui_fs_tmp;
+                StereoShaderCache *mono_ui_fs_cache=NULL;
+                if(has_fs&&fs_stage!=~0u)
+                    mono_ui_fs_cache=stereo_stage_spv(sd,&ci->pStages[fs_stage],&mono_ui_fs_tmp);
+                uint64_t mono_ui_fs_hash=mono_ui_fs_cache?hash_spv(mono_ui_fs_cache->spv,mono_ui_fs_cache->words):0;
                 }
                 if (sd->stereo.mono_ui)
                 {
@@ -14499,6 +14504,14 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         {
                             const VkVertexInputBindingDescription *ui_bd=&ci->pVertexInputState->pVertexBindingDescriptions[ui_b];
                             STEREO_LOG("MONO_UI_BINDING hash=%016llx binding=%u stride=%u input_rate=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),ui_bd->binding,ui_bd->stride,ui_bd->inputRate);
+                        }
+                    }
+                    STEREO_LOG("MONO_UI_FIXED vs_hash=%016llx fs_hash=%016llx primitive_restart=%u raster_discard=%u polygon_mode=%u depth_bias=%u line_width=%.3f samples=%u sample_shading=%u alpha_to_coverage=%u alpha_to_one=%u stencil_test=%u depth_bounds=%u logic_op_enable=%u logic_op=%u viewport_count=%u scissor_count=%u dynamic_count=%u render_pass=%u subpass=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)mono_ui_fs_hash,ci->pInputAssemblyState?ci->pInputAssemblyState->primitiveRestartEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->rasterizerDiscardEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->polygonMode:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->depthBiasEnable:UINT32_MAX,ci->pRasterizationState?ci->pRasterizationState->lineWidth:0.0f,ci->pMultisampleState?ci->pMultisampleState->rasterizationSamples:0,ci->pMultisampleState?ci->pMultisampleState->sampleShadingEnable:0,ci->pMultisampleState?ci->pMultisampleState->alphaToCoverageEnable:0,ci->pMultisampleState?ci->pMultisampleState->alphaToOneEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->stencilTestEnable:0,ci->pDepthStencilState?ci->pDepthStencilState->depthBoundsTestEnable:0,ci->pColorBlendState?ci->pColorBlendState->logicOpEnable:0,ci->pColorBlendState?ci->pColorBlendState->logicOp:UINT32_MAX,ci->pViewportState?ci->pViewportState->viewportCount:UINT32_MAX,ci->pViewportState?ci->pViewportState->scissorCount:UINT32_MAX,ci->pDynamicState?ci->pDynamicState->dynamicStateCount:0,ci->renderPass!=VK_NULL_HANDLE,ci->subpass);
+                    if(ci->pDynamicState&&ci->pDynamicState->pDynamicStates)
+                    {
+                        for(uint32_t ui_d=0;ui_d<ci->pDynamicState->dynamicStateCount;ui_d++)
+                        {
+                            STEREO_LOG("MONO_UI_DYNAMIC vs_hash=%016llx fs_hash=%016llx state=%u",(unsigned long long)hash_spv(vs_cache->spv,vs_cache->words),(unsigned long long)mono_ui_fs_hash,ci->pDynamicState->pDynamicStates[ui_d]);
                         }
                     }
                 }
@@ -14679,7 +14692,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
         }
         STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_v2_input_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_v2_input_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
-        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module) ? cache_find(sd,ci->pStages[fs_stage].module)->words : 0) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
+        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[vs_stage].module)->words) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
         if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && fs_v2_input_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
