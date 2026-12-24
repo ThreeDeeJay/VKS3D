@@ -9394,7 +9394,6 @@ bool spirv_patch_stereo_fs(
                     (variable_target_type == image->runtime_array_type &&
                         image->replacement_runtime_array_type);
                     if (!owner_match &&
-                        variable_target_type != image->id &&
                         !target_is_image &&
                         !target_is_sampled &&
                         !target_is_runtime_array)
