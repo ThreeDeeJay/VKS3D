@@ -9387,12 +9387,11 @@ bool spirv_patch_stereo_fs(
                         !image->replacement_pointer_type)
                         continue;
                     bool owner_match = (image->owner_var == variable_id);
-                    bool target_is_image = (owner_match && variable_target_type == image->id);
-                    bool target_is_sampled = (owner_match &&
-                        variable_target_type == image->sampled_type_id &&
+                    bool target_is_image = (variable_target_type == image->id);
+                    bool target_is_sampled = (variable_target_type == image->sampled_type_id &&
                         image->replacement_sampled_type);
-                    bool target_is_runtime_array = (owner_match &&
-                        variable_target_type == image->runtime_array_type &&
+                    bool target_is_runtime_array =
+                    (variable_target_type == image->runtime_array_type &&
                         image->replacement_runtime_array_type);
                     if (!owner_match &&
                         !target_is_image &&
