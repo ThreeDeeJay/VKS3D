@@ -12021,18 +12021,22 @@ spirv_patch_stereo_raygen(
     uint32_t v2int_type = 0;
     uint32_t v3uint_type = 0;
     uint32_t v4float_type = 0;
+    uint32_t v3float_type = 0;
     uint32_t v3int_type = 0;
     uint32_t first_function = 0;
     uint32_t image_texel_type = 0;
     uint32_t origin_vec = 0;
     uint32_t origin_mat = 0;
     uint32_t origin_mtv = 0;
+    uint32_t origin_op = 0;
     uint32_t origin_result = 0;
     uint32_t origin_var = 0;
     uint32_t ray_ndc_vec = 0;
     uint32_t ray_ndc_mat = 0;
     uint32_t ray_ndc_mtv = 0;
     uint32_t matrix_times_vector_count = 0;
+    uint32_t trace_ray_count = 0;
+    uint32_t first_trace_ray = 0;
     uint32_t first_label = 0;
     for (size_t i = 5; i < in_c;)
     {
@@ -12078,6 +12082,8 @@ spirv_patch_stereo_raygen(
                 v3int_type = in[i + 1];
             if (in[i + 2] == uint_type && in[i + 3] == 3)
                 v3uint_type = in[i + 1];
+            if (in[i + 2] == float_type && in[i + 3] == 3)
+                v3float_type = in[i + 1];
             if (in[i + 2] == float_type && in[i + 3] == 4)
                 v4float_type = in[i + 1];
         }
@@ -12107,6 +12113,11 @@ spirv_patch_stereo_raygen(
         {
             launch_id_load = in[i + 2];
         }
+        else if (op == SpvOpTraceRayKHR && wc >= 12)
+        {
+            trace_ray_count++;
+            if (!first_trace_ray) first_trace_ray = (uint32_t)i;
+        }
         else if (op == SpvOpImageRead && wc >= 5)
         {
             if (!image_read_coord)
@@ -12117,7 +12128,7 @@ spirv_patch_stereo_raygen(
             if (!image_write_coord)
                 image_write_coord = in[i + 2];
         }
-        else if (op == SpvOpMatrixTimesVector && wc >= 5)
+        else if ((op == SpvOpMatrixTimesVector || op == SpvOpVectorTimesMatrix) && wc >= 5)
         {
             matrix_times_vector_count++;
             STEREO_LOG(
@@ -12131,15 +12142,16 @@ spirv_patch_stereo_raygen(
             if (matrix_times_vector_count == 1)
             {
                 origin_mtv = (uint32_t)i;
-                origin_mat = in[i + 3];
-                origin_vec = in[i + 4];
+                origin_op = op;
+                origin_mat = (op == SpvOpMatrixTimesVector) ? in[i + 3] : in[i + 4];
+                origin_vec = (op == SpvOpMatrixTimesVector) ? in[i + 4] : in[i + 3];
                 origin_result = in[i + 2];
             }
             else if (matrix_times_vector_count == 2)
             {
                 ray_ndc_mtv = (uint32_t)i;
-                ray_ndc_mat = in[i + 3];
-                ray_ndc_vec = in[i + 4];
+                ray_ndc_mat = (op == SpvOpMatrixTimesVector) ? in[i + 3] : in[i + 4];
+                ray_ndc_vec = (op == SpvOpMatrixTimesVector) ? in[i + 4] : in[i + 3];
             }
         }
         else if (op == SpvOpStore &&
@@ -12165,9 +12177,9 @@ spirv_patch_stereo_raygen(
         }
         i += wc;
         }
-        STEREO_LOG("RT_PATCH_ID_BOUND header=%u", bound);
+        bool trace_ray_fallback = first_trace_ray != 0 && (matrix_times_vector_count < 2 || !origin_var);
+    STEREO_LOG("RT_PATCH_ID_BOUND header=%u trace_rays=%u fallback=%u", bound, trace_ray_count, trace_ray_fallback);
         if (!launch_id_var ||
-        !launch_id_load ||
         !image_type ||
         (!image_read_coord && !image_write_coord) ||
         !first_function ||
@@ -12177,14 +12189,11 @@ spirv_patch_stereo_raygen(
         !float_type ||
         !v2int_type ||
         !v3uint_type ||
-        !v4float_type ||
+        (!trace_ray_fallback && !v4float_type) ||
         !image_texel_type ||
         !float_zero ||
-        !origin_mtv ||
-        !origin_vec ||
-        !origin_var ||
-        !ray_ndc_mtv ||
-        !ray_ndc_vec)
+        (!trace_ray_fallback && (!origin_mtv || !origin_vec || !origin_var || !ray_ndc_mtv || !ray_ndc_vec)) ||
+        (trace_ray_fallback && !v3float_type))
     {
         STEREO_LOG(
             "RT_PATCH_REJECT_FLAGS launch=%u launch_load=%u image_type=%u image_read_coord=%u image_write_coord=%u first_function=%u int=%u uint=%u float=%u bool=%u v2int=%u v3int=%u v3uint=%u v4float=%u texel=%u float_zero=%u origin_vec=%u origin_mtv=%u origin_var=%u ray_ndc_vec=%u ray_ndc_mtv=%u mtv_count=%u",
@@ -12255,7 +12264,7 @@ spirv_patch_stereo_raygen(
         uint32_t dwc = in[d] >> 16;
         if (!dwc || d + dwc > in_c)
             break;
-        if (dop == SpvOpTraceRayKHR || dop == SpvOpImageWrite || dop == SpvOpMatrixTimesVector)
+        if (dop == SpvOpTraceRayKHR || dop == SpvOpImageWrite || dop == SpvOpMatrixTimesVector || dop == SpvOpVectorTimesMatrix)
             STEREO_LOG("RT_PATCH_INSTR i=%zu op=%u wc=%u", d, dop, dwc);
         d += dwc;
     }
@@ -12293,6 +12302,9 @@ spirv_patch_stereo_raygen(
     uint32_t ray_new_x = generated_id++;
     uint32_t coord_x_int = generated_id++;
     uint32_t coord_y_int = generated_id++;
+    uint32_t trace_origin_x = generated_id++;
+    uint32_t trace_origin_shifted_x = generated_id++;
+    uint32_t trace_origin_shifted = generated_id++;
     bound = generated_id;
     STEREO_LOG("RT_PATCH_ID_ALLOC header_bound=%u v3int=%u bool=%u reused_v3int=%u reused_bool=%u", bound, v3int_type, new_bool_type, v3int_type < generated_id_base, bool_type != 0);
     STEREO_LOG("RT_PATCH_ID_RANGE base=%u end=%u", generated_id_base, bound - 1);
@@ -12484,14 +12496,14 @@ spirv_patch_stereo_raygen(
             i += wc;
             continue;
         }
-        if (op == SpvOpMatrixTimesVector &&
+        if (!trace_ray_fallback && (op == SpvOpMatrixTimesVector || op == SpvOpVectorTimesMatrix) &&
             i == origin_mtv)
         {
             sb_push_n(&ob, &in[i], wc);
             i += wc;
             continue;
         }
-        if (op == SpvOpMatrixTimesVector &&
+        if (!trace_ray_fallback && (op == SpvOpMatrixTimesVector || op == SpvOpVectorTimesMatrix) &&
             i == ray_ndc_mtv)
         {
             uint32_t result_id = in[i + 2];
@@ -12529,11 +12541,11 @@ spirv_patch_stereo_raygen(
                 0
             };
             uint32_t eye_mtv[] = {
-                (5u << 16) | SpvOpMatrixTimesVector,
+                (5u << 16) | origin_op,
                 in[origin_mtv + 1],
                 new_origin,
-                origin_mat,
-                eye_origin
+                origin_op == SpvOpMatrixTimesVector ? origin_mat : eye_origin,
+                origin_op == SpvOpMatrixTimesVector ? eye_origin : origin_mat
             };
             uint32_t store_origin[] = {
                 (3u << 16) | SpvOpStore,
@@ -12621,6 +12633,40 @@ spirv_patch_stereo_raygen(
             i += wc;
             continue;
         }
+        if (trace_ray_fallback && op == SpvOpTraceRayKHR && wc >= 12)
+        {
+            uint32_t trace_origin = in[i + 7];
+            uint32_t extract_origin_x[] = {
+                (5u << 16) | SpvOpCompositeExtract,
+                float_type,
+                trace_origin_x,
+                trace_origin,
+                0
+            };
+            uint32_t shift_origin_x[] = {
+                (5u << 16) | SpvOpFAdd,
+                float_type,
+                trace_origin_shifted_x,
+                trace_origin_x,
+                selected_offset
+            };
+            uint32_t insert_origin_x[] = {
+                (6u << 16) | SpvOpCompositeInsert,
+                v3float_type,
+                trace_origin_shifted,
+                trace_origin_shifted_x,
+                trace_origin,
+                0
+            };
+            sb_push_n(&ob, extract_origin_x, 5);
+            sb_push_n(&ob, shift_origin_x, 5);
+            sb_push_n(&ob, insert_origin_x, 6);
+            sb_push_n(&ob, &in[i], 7);
+            sb_push(&ob, trace_origin_shifted);
+            sb_push_n(&ob, &in[i + 8], wc - 8);
+            i += wc;
+            continue;
+        }
         if (op == SpvOpImageRead &&
             wc >= 5)
         {
@@ -12657,6 +12703,7 @@ spirv_patch_stereo_raygen(
         lo,
         ro,
         conv);
+    if (trace_ray_fallback) STEREO_LOG("RT_PATCH_TRACE_ORIGIN_FALLBACK rays=%u axis=world_x", trace_ray_count);
     return true;
 }
 
@@ -16024,7 +16071,7 @@ stereo_CreateRayTracingPipelinesKHR(
     calloc(createInfoCount, sizeof(*patched_ci));
     VkPipelineShaderStageCreateInfo **patched_stages =
     calloc(createInfoCount, sizeof(*patched_stages));
-    VkShaderModule *tmp_raygen_modules =
+    VkShaderModule **tmp_raygen_modules =
     calloc(createInfoCount, sizeof(*tmp_raygen_modules));
     if (!patched_ci || !patched_stages || !tmp_raygen_modules)
     {
@@ -16037,6 +16084,15 @@ stereo_CreateRayTracingPipelinesKHR(
     {
         const VkRayTracingPipelineCreateInfoKHR *ci = &pCreateInfos[p];
         patched_ci[p] = *ci;
+        tmp_raygen_modules[p] = calloc(ci->stageCount, sizeof(*tmp_raygen_modules[p]));
+        if (!tmp_raygen_modules[p])
+        {
+            for (uint32_t q = 0; q < p; q++) free(tmp_raygen_modules[q]);
+            free(patched_ci);
+            free(patched_stages);
+            free(tmp_raygen_modules);
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
         for (uint32_t s = 0; s < ci->stageCount; s++)
         {
             const VkPipelineShaderStageCreateInfo *st = &ci->pStages[s];
@@ -16152,27 +16208,24 @@ stereo_CreateRayTracingPipelinesKHR(
                     patch_res);
                 continue;
             }
-            patched_stages[p] =
-            calloc(ci->stageCount, sizeof(*patched_stages[p]));
             if (!patched_stages[p])
             {
-                sd->real.DestroyShaderModule(
-                    sd->real_device,
-                    tmp_module,
-                    NULL);
-                free(patched_ci);
-                free(patched_stages);
-                free(tmp_raygen_modules);
-                return VK_ERROR_OUT_OF_HOST_MEMORY;
+                patched_stages[p] = calloc(ci->stageCount, sizeof(*patched_stages[p]));
+                if (!patched_stages[p])
+                {
+                    sd->real.DestroyShaderModule(sd->real_device, tmp_module, NULL);
+                    for (uint32_t q = 0; q <= p; q++) free(tmp_raygen_modules[q]);
+                    free(patched_ci);
+                    free(patched_stages);
+                    free(tmp_raygen_modules);
+                    return VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+                memcpy(patched_stages[p], ci->pStages, ci->stageCount * sizeof(*patched_stages[p]));
             }
-            memcpy(
-                patched_stages[p],
-                ci->pStages,
-                ci->stageCount * sizeof(*patched_stages[p]));
             patched_stages[p][s].module = tmp_module;
             patched_stages[p][s].pNext=NULL;
             patched_ci[p].pStages = patched_stages[p];
-            tmp_raygen_modules[p] = tmp_module;
+            tmp_raygen_modules[p][s] = tmp_module;
             STEREO_LOG(
                 "RT_PATCH_SUCCESS p=%u stage=%u original=%p patched=%p words=%zu",
                 p,
@@ -16180,7 +16233,6 @@ stereo_CreateRayTracingPipelinesKHR(
                 (void *)st->module,
                 (void *)tmp_module,
                 patched_words);
-            break;
         }
         STEREO_LOG(
             "RT_PIPE p=%u stages=%u groups=%u recursion=%u layout=%p base=%p patched_raygen=%u",
@@ -16190,7 +16242,7 @@ stereo_CreateRayTracingPipelinesKHR(
             ci->maxPipelineRayRecursionDepth,
             (void *)ci->layout,
             (void *)ci->basePipelineHandle,
-            tmp_raygen_modules[p] != VK_NULL_HANDLE);
+            patched_stages[p] != NULL);
         for (uint32_t s = 0; s < ci->stageCount; s++)
         {
             const VkPipelineShaderStageCreateInfo *st =
@@ -16235,21 +16287,17 @@ stereo_CreateRayTracingPipelinesKHR(
         (void*)pPipelines[0] : NULL);
     for (uint32_t p = 0; p < createInfoCount; p++)
     {
-        if (tmp_raygen_modules[p] != VK_NULL_HANDLE)
+        for (uint32_t s = 0; s < pCreateInfos[p].stageCount; s++)
         {
+            VkShaderModule module = tmp_raygen_modules[p][s];
+            if (module == VK_NULL_HANDLE)
+                continue;
             if (sd->tmp_module_count < MAX_TMP_MODULES)
-            {
-                sd->tmp_modules[sd->tmp_module_count++] =
-                tmp_raygen_modules[p];
-            }
+                sd->tmp_modules[sd->tmp_module_count++] = module;
             else
-            {
-                sd->real.DestroyShaderModule(
-                    sd->real_device,
-                    tmp_raygen_modules[p],
-                    NULL);
-            }
+                sd->real.DestroyShaderModule(sd->real_device, module, NULL);
         }
+        free(tmp_raygen_modules[p]);
         free(patched_stages[p]);
     }
     free(tmp_raygen_modules);
