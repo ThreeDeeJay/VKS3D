@@ -8701,7 +8701,8 @@ bool spirv_patch_stereo_fs(
                     uint32_t sop = ob.w[scan] & 0xffffu;
                     if (!sw || scan + sw > ob.n)
                         break;
-                    if (sop == SpvOpTypeImage && sw >= 9 && ob.w[scan + 1] == replacement_target)
+                    if ((sop == SpvOpTypeImage && sw >= 9 && ob.w[scan + 1] == replacement_target) ||
+                        (sop == SpvOpTypeSampledImage && sw >= 3 && ob.w[scan + 1] == replacement_target))
                     {
                         replacement_target_defined = true;
                         break;
@@ -12125,6 +12126,67 @@ rt_spv_storage_image_has_2d_access(
     return found;
 }
 
+static uint32_t
+rt_spv_trace_ray_store_value(
+    const uint32_t *w,
+    size_t words,
+    size_t trace_index,
+    uint32_t operand)
+{
+    if (!w || !trace_index || trace_index + operand >= words)
+        return 0;
+    uint32_t value = w[trace_index + operand];
+    uint32_t pointer = 0;
+    for (uint32_t pass = 0; pass < 4; ++pass)
+    {
+        bool found = false;
+        for (size_t i = 5; i < words;)
+        {
+            uint32_t op = w[i] & 0xffffu;
+            uint32_t wc = w[i] >> 16;
+            if (!wc || i + wc > words)
+                break;
+            if (wc >= 3 && w[i + 2] == value)
+            {
+                if (op == SpvOpVectorShuffle && wc >= 5)
+                {
+                    value = w[i + 3];
+                    found = true;
+                    break;
+                }
+                if (op == SpvOpCopyObject && wc >= 4)
+                {
+                    value = w[i + 3];
+                    found = true;
+                    break;
+                }
+                if (op == SpvOpLoad && wc >= 4)
+                {
+                    pointer = w[i + 3];
+                    found = true;
+                    break;
+                }
+            }
+            i += wc;
+        }
+        if (pointer || !found)
+            break;
+    }
+    if (!pointer)
+        return 0;
+    uint32_t stored_value = 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpStore && wc >= 3 && w[i + 1] == pointer)
+            stored_value = w[i + 2];
+        i += wc;
+    }
+    return stored_value;
+}
 
 static bool
 spirv_patch_stereo_raygen(
@@ -12337,6 +12399,34 @@ spirv_patch_stereo_raygen(
         }
         i += wc;
         }
+        if (first_trace_ray)
+        {
+            uint32_t trace_direction_value = rt_spv_trace_ray_store_value(in, in_c, first_trace_ray, 9);
+            if (trace_direction_value)
+            {
+                uint32_t scan_function_id = 0;
+                for (size_t j = 5; j < in_c;)
+                {
+                    uint32_t jop = in[j] & 0xffffu;
+                    uint32_t jwc = in[j] >> 16;
+                    if (!jwc || j + jwc > in_c)
+                        break;
+                    if (jop == SpvOpFunction)
+                        scan_function_id = jwc >= 3 ? in[j + 2] : 0;
+                    else if ((jop == SpvOpMatrixTimesVector || jop == SpvOpVectorTimesMatrix) && jwc >= 5 && in[j + 2] == trace_direction_value)
+                    {
+                        ray_ndc_mtv = (uint32_t)j;
+                        ray_ndc_function_id = scan_function_id;
+                        ray_ndc_mat = jop == SpvOpMatrixTimesVector ? in[j + 3] : in[j + 4];
+                        ray_ndc_vec = jop == SpvOpMatrixTimesVector ? in[j + 4] : in[j + 3];
+                        break;
+                    }
+                    else if (jop == SpvOpFunctionEnd)
+                        scan_function_id = 0;
+                    j += jwc;
+                }
+            }
+        }
         for (size_t j = 5; j < in_c;)
         {
             uint32_t jop = in[j] & 0xffffu;
@@ -12370,6 +12460,7 @@ spirv_patch_stereo_raygen(
                 if (jwc >= 3 &&
                     in[j + 2] == origin_vec &&
                     (jop == SpvOpLoad ||
+                     jop == SpvOpConstantComposite ||
                      jop == SpvOpMatrixTimesVector ||
                      jop == SpvOpVectorTimesMatrix ||
                      jop == SpvOpCompositeConstruct ||
