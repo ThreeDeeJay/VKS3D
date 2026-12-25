@@ -9393,10 +9393,7 @@ bool spirv_patch_stereo_fs(
                     bool target_is_runtime_array =
                     (variable_target_type == image->runtime_array_type &&
                         image->replacement_runtime_array_type);
-                    if (!owner_match &&
-                        !target_is_image &&
-                        !target_is_sampled &&
-                        !target_is_runtime_array)
+                    if (!owner_match)
                     {
                         STEREO_LOG(
                             "FS_VAR_OWNER_REJECT "
@@ -11992,6 +11989,134 @@ bool spirv_patch_stereo_fs(
     return true;
 }
 
+static uint32_t
+rt_spv_value_type(
+    const uint32_t *w,
+    size_t words,
+    uint32_t value_id)
+{
+    if (!w || !value_id)
+        return 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        bool has_result =
+            op == SpvOpLoad ||
+            op == SpvOpImage ||
+            op == SpvOpFunctionParameter ||
+            op == SpvOpFunctionCall ||
+            op == SpvOpAccessChain ||
+            op == SpvOpInBoundsAccessChain ||
+            op == SpvOpCompositeConstruct ||
+            op == SpvOpCompositeExtract ||
+            op == SpvOpCompositeInsert ||
+            op == SpvOpVectorShuffle ||
+            op == SpvOpCopyObject ||
+            op == SpvOpBitcast ||
+            op == SpvOpUConvert ||
+            op == SpvOpSConvert ||
+            op == SpvOpConvertUToF ||
+            op == SpvOpConvertSToF ||
+            op == SpvOpFConvert ||
+            op == SpvOpPhi ||
+            op == SpvOpSelect ||
+            op == SpvOpExtInst;
+        if (has_result && wc >= 3 && w[i + 2] == value_id)
+            return w[i + 1];
+        i += wc;
+    }
+    return 0;
+}
+
+static bool
+rt_spv_is_storage_image_2d(
+    const uint32_t *w,
+    size_t words,
+    uint32_t type_id)
+{
+    if (!w || !type_id)
+        return false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpTypeImage && wc >= 9 &&
+            w[i + 1] == type_id &&
+            w[i + 3] == SpvDim2D &&
+            w[i + 5] == 0 &&
+            w[i + 6] == 0 &&
+            w[i + 7] == 2)
+            return true;
+        i += wc;
+    }
+    return false;
+}
+
+static bool
+rt_spv_storage_image_has_2d_access(
+    const uint32_t *w,
+    size_t words,
+    uint32_t image_type,
+    uint32_t int_type,
+    uint32_t uint_type)
+{
+    if (!w || !image_type)
+        return false;
+    bool found = false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        uint32_t image_id = 0;
+        uint32_t coord_id = 0;
+        if (op == SpvOpImageWrite && wc >= 4)
+        {
+            image_id = w[i + 1];
+            coord_id = w[i + 2];
+        }
+        else if (op == SpvOpImageRead && wc >= 5)
+        {
+            image_id = w[i + 3];
+            coord_id = w[i + 4];
+        }
+        if (image_id &&
+            rt_spv_value_type(w, words, image_id) == image_type)
+        {
+            uint32_t coord_type = rt_spv_value_type(w, words, coord_id);
+            bool coord_supported = false;
+            for (size_t j = 5; j < words;)
+            {
+                uint32_t jop = w[j] & 0xffffu;
+                uint32_t jwc = w[j] >> 16;
+                if (!jwc || j + jwc > words)
+                    break;
+                if (jop == SpvOpTypeVector && jwc >= 4 &&
+                    w[j + 1] == coord_type &&
+                    w[j + 3] == 2 &&
+                    (w[j + 2] == int_type || w[j + 2] == uint_type))
+                {
+                    coord_supported = true;
+                    break;
+                }
+                j += jwc;
+            }
+            if (!coord_supported)
+                return false;
+            found = true;
+        }
+        i += wc;
+    }
+    return found;
+}
+
+
 static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
@@ -12024,8 +12149,17 @@ spirv_patch_stereo_raygen(
     uint32_t v3float_type = 0;
     uint32_t v3int_type = 0;
     uint32_t first_function = 0;
+    uint32_t first_function_id = 0;
+    uint32_t current_function_id = 0;
+    uint32_t origin_function_id = 0;
+    uint32_t ray_ndc_function_id = 0;
+    uint32_t trace_function_id = 0;
     uint32_t image_texel_type = 0;
     uint32_t origin_vec = 0;
+    uint32_t origin_vec_type = 0;
+    uint32_t origin_vec_components = 0;
+    uint32_t ray_ndc_result_type = 0;
+    uint32_t ray_ndc_components = 0;
     uint32_t origin_mat = 0;
     uint32_t origin_mtv = 0;
     uint32_t origin_op = 0;
@@ -12090,7 +12224,6 @@ spirv_patch_stereo_raygen(
         else if (op == SpvOpTypeImage &&
             wc >= 9 &&
             in[i + 3] == SpvDim2D &&
-            in[i + 4] == 0 &&
             in[i + 5] == 0 &&
             in[i + 6] == 0 &&
             in[i + 7] == 2)
@@ -12116,7 +12249,11 @@ spirv_patch_stereo_raygen(
         else if (op == SpvOpTraceRayKHR && wc >= 12)
         {
             trace_ray_count++;
-            if (!first_trace_ray) first_trace_ray = (uint32_t)i;
+            if (!first_trace_ray)
+            {
+                first_trace_ray = (uint32_t)i;
+                trace_function_id = current_function_id;
+            }
         }
         else if (op == SpvOpImageRead && wc >= 5)
         {
@@ -12142,6 +12279,7 @@ spirv_patch_stereo_raygen(
             if (matrix_times_vector_count == 1)
             {
                 origin_mtv = (uint32_t)i;
+                origin_function_id = current_function_id;
                 origin_op = op;
                 origin_mat = (op == SpvOpMatrixTimesVector) ? in[i + 3] : in[i + 4];
                 origin_vec = (op == SpvOpMatrixTimesVector) ? in[i + 4] : in[i + 3];
@@ -12150,6 +12288,7 @@ spirv_patch_stereo_raygen(
             else if (matrix_times_vector_count == 2)
             {
                 ray_ndc_mtv = (uint32_t)i;
+                ray_ndc_function_id = current_function_id;
                 ray_ndc_mat = (op == SpvOpMatrixTimesVector) ? in[i + 3] : in[i + 4];
                 ray_ndc_vec = (op == SpvOpMatrixTimesVector) ? in[i + 4] : in[i + 3];
             }
@@ -12167,9 +12306,18 @@ spirv_patch_stereo_raygen(
                 origin_var,
                 origin_result);
         }
-        else if (op == SpvOpFunction && !first_function)
+        else if (op == SpvOpFunction)
         {
-            first_function = (uint32_t)i;
+            current_function_id = wc >= 3 ? in[i + 2] : 0;
+            if (!first_function)
+            {
+                first_function = (uint32_t)i;
+                first_function_id = current_function_id;
+            }
+        }
+        else if (op == SpvOpFunctionEnd)
+        {
+            current_function_id = 0;
         }
         else if (op == SpvOpLabel && first_function && !first_label)
         {
@@ -12177,22 +12325,73 @@ spirv_patch_stereo_raygen(
         }
         i += wc;
         }
-        bool trace_ray_fallback = first_trace_ray != 0 && (matrix_times_vector_count < 2 || !origin_var);
+        if (origin_vec)
+        {
+            for (size_t j = 5; j < in_c;)
+            {
+                uint32_t jop = in[j] & 0xffffu;
+                uint32_t jwc = in[j] >> 16;
+                if (!jwc || j + jwc > in_c)
+                    break;
+                if (jwc >= 3 &&
+                    in[j + 2] == origin_vec &&
+                    (jop == SpvOpLoad ||
+                     jop == SpvOpCompositeConstruct ||
+                     jop == SpvOpCompositeExtract ||
+                     jop == SpvOpCompositeInsert ||
+                     jop == SpvOpFunctionParameter ||
+                     jop == SpvOpFunctionCall ||
+                     jop == SpvOpCopyObject ||
+                     jop == SpvOpAccessChain ||
+                     jop == SpvOpVectorShuffle ||
+                     jop == SpvOpPhi ||
+                     jop == SpvOpSelect ||
+                     jop == SpvOpExtInst))
+                {
+                    origin_vec_type = in[j + 1];
+                    break;
+                }
+                j += jwc;
+            }
+        }
+        if (ray_ndc_mtv)
+            ray_ndc_result_type = in[ray_ndc_mtv + 1];
+        for (size_t j = 5; j < in_c;)
+        {
+            uint32_t jop = in[j] & 0xffffu;
+            uint32_t jwc = in[j] >> 16;
+            if (!jwc || j + jwc > in_c)
+                break;
+            if (jop == SpvOpTypeVector && jwc >= 4)
+            {
+                if (in[j + 1] == origin_vec_type)
+                    origin_vec_components = in[j + 3];
+                if (in[j + 1] == ray_ndc_result_type)
+                    ray_ndc_components = in[j + 3];
+            }
+            j += jwc;
+        }
+        bool trace_ray_fallback = first_trace_ray != 0 &&
+            (matrix_times_vector_count < 2 ||
+             !origin_var ||
+             origin_function_id != first_function_id ||
+             ray_ndc_function_id != first_function_id ||
+             trace_function_id != first_function_id);
+        bool image_patchable = image_type &&
+            (image_read_coord || image_write_coord);
     STEREO_LOG("RT_PATCH_ID_BOUND header=%u trace_rays=%u fallback=%u", bound, trace_ray_count, trace_ray_fallback);
         if (!launch_id_var ||
-        !image_type ||
-        (!image_read_coord && !image_write_coord) ||
         !first_function ||
         !first_label ||
         !int_type ||
         !uint_type ||
         !float_type ||
-        !v2int_type ||
         !v3uint_type ||
-        (!trace_ray_fallback && !v4float_type) ||
-        !image_texel_type ||
-        !float_zero ||
-        (!trace_ray_fallback && (!origin_mtv || !origin_vec || !origin_var || !ray_ndc_mtv || !ray_ndc_vec)) ||
+        (!trace_ray_fallback &&
+         (!origin_mtv || !origin_vec || !origin_vec_type ||
+          !origin_vec_components || !origin_var ||
+          !ray_ndc_mtv || !ray_ndc_vec ||
+          !ray_ndc_result_type || !ray_ndc_components)) ||
         (trace_ray_fallback && !v3float_type))
     {
         STEREO_LOG(
@@ -12277,11 +12476,7 @@ spirv_patch_stereo_raygen(
     uint32_t new_bool_type = bool_type;
     if (!new_bool_type)
         new_bool_type = generated_id++;
-    uint32_t coord_x = generated_id++;
-    uint32_t coord_y = generated_id++;
     uint32_t coord_z_u = generated_id++;
-    uint32_t coord_z = generated_id++;
-    uint32_t new_coord = generated_id++;
     uint32_t eye_is_left = generated_id++;
     uint32_t selected_offset = generated_id++;
     uint32_t left_const = generated_id++;
@@ -12300,11 +12495,6 @@ spirv_patch_stereo_raygen(
     uint32_t ray_w = generated_id++;
     uint32_t ray_conv = generated_id++;
     uint32_t ray_new_x = generated_id++;
-    uint32_t coord_x_int = generated_id++;
-    uint32_t coord_y_int = generated_id++;
-    uint32_t trace_origin_x = generated_id++;
-    uint32_t trace_origin_shifted_x = generated_id++;
-    uint32_t trace_origin_shifted = generated_id++;
     bound = generated_id;
     STEREO_LOG("RT_PATCH_ID_ALLOC header_bound=%u v3int=%u bool=%u reused_v3int=%u reused_bool=%u", bound, v3int_type, new_bool_type, v3int_type < generated_id_base, bool_type != 0);
     STEREO_LOG("RT_PATCH_ID_RANGE base=%u end=%u", generated_id_base, bound - 1);
@@ -12439,57 +12629,20 @@ spirv_patch_stereo_raygen(
             sb_push_n(&ob, launch_z, 5);
             sb_push_n(&ob, left_test, 5);
             sb_push_n(&ob, select, 6);
-            uint32_t coord_x_inst[] = {
-                (5u << 16) | SpvOpCompositeExtract,
-                uint_type,
-                coord_x,
-                stereo_launch_load,
-                0
-            };
-            uint32_t coord_y_inst[] = {
-                (5u << 16) | SpvOpCompositeExtract,
-                uint_type,
-                coord_y,
-                stereo_launch_load,
-                1
-            };
-            uint32_t coord_z_cast[] = {
-                (4u << 16) | SpvOpBitcast,
-                int_type,
-                coord_z,
-                coord_z_u
-            };
-            uint32_t coord_x_cast[] = {
-                (4u << 16) | SpvOpBitcast,
-                int_type,
-                coord_x_int,
-                coord_x
-            };
-            uint32_t coord_y_cast[] = {
-                (4u << 16) | SpvOpBitcast,
-                int_type,
-                coord_y_int,
-                coord_y
-            };
-            uint32_t coord_construct[] = {
-                (6u << 16) | SpvOpCompositeConstruct,
-                v3int_type,
-                new_coord,
-                coord_x_int,
-                coord_y_int,
-                coord_z
-            };
-            sb_push_n(&ob, coord_x_inst, 5);
-            sb_push_n(&ob, coord_y_inst, 5);
-            sb_push_n(&ob, coord_x_cast, 4);
-            sb_push_n(&ob, coord_y_cast, 4);
-            sb_push_n(&ob, coord_z_cast, 4);
-            sb_push_n(&ob, coord_construct, 6);
         }
-        if (op == SpvOpTypeImage &&
+        if (image_patchable &&
+            op == SpvOpTypeImage &&
             wc >= 9 &&
-            in[i + 1] == image_type &&
-            in[i + 5] == 0)
+            in[i + 3] == SpvDim2D &&
+            in[i + 5] == 0 &&
+            in[i + 6] == 0 &&
+            in[i + 7] == 2 &&
+            rt_spv_storage_image_has_2d_access(
+                in,
+                in_c,
+                in[i + 1],
+                int_type,
+                uint_type))
         {
             sb_push_n(&ob, &in[i], wc);
             ob.w[ob.n - wc + 5] = 1;
@@ -12534,7 +12687,7 @@ spirv_patch_stereo_raygen(
             };
             uint32_t eye_vec[] = {
                 (6u << 16) | SpvOpCompositeInsert,
-                v4float_type,
+                origin_vec_type,
                 eye_origin,
                 eye_shift,
                 origin_vec,
@@ -12589,7 +12742,8 @@ spirv_patch_stereo_raygen(
             sb_push_n(&ob, x, 5);
             sb_push_n(&ob, y, 5);
             sb_push_n(&ob, z, 5);
-            sb_push_n(&ob, w, 5);
+            if (ray_ndc_components == 4)
+                sb_push_n(&ob, w, 5);
             //Off-axis projection
             uint32_t x_conv[] = {
                 (5u << 16) | SpvOpFMul,
@@ -12607,16 +12761,31 @@ spirv_patch_stereo_raygen(
             };
             sb_push_n(&ob, x_conv, 5);
             sb_push_n(&ob, x_add, 5);
-            uint32_t construct[] = {
-                (7u << 16) | SpvOpCompositeConstruct,
-                v4float_type,
-                result_id,
-                ray_new_x,
-                ray_y,
-                ray_z,
-                ray_w
-            };
-            sb_push_n(&ob, construct, 7);
+            if (ray_ndc_components == 4)
+            {
+                uint32_t construct[] = {
+                    (7u << 16) | SpvOpCompositeConstruct,
+                    ray_ndc_result_type,
+                    result_id,
+                    ray_new_x,
+                    ray_y,
+                    ray_z,
+                    ray_w
+                };
+                sb_push_n(&ob, construct, 7);
+            }
+            else
+            {
+                uint32_t construct[] = {
+                    (6u << 16) | SpvOpCompositeConstruct,
+                    ray_ndc_result_type,
+                    result_id,
+                    ray_new_x,
+                    ray_y,
+                    ray_z
+                };
+                sb_push_n(&ob, construct, 6);
+            }
             STEREO_LOG(
                 "RT_PATCH_STEREO result=%u raw=%u projInv=%u invP00=%u eyeProduct=%u eyeShift=%u eyeOrigin=%u newOrigin=%u selectedOffset=%u conv=%u mode=%d",
                 result_id,
@@ -12636,57 +12805,187 @@ spirv_patch_stereo_raygen(
         if (trace_ray_fallback && op == SpvOpTraceRayKHR && wc >= 12)
         {
             uint32_t trace_origin = in[i + 7];
+            uint32_t trace_launch_id = generated_id++;
+            uint32_t trace_launch_z = generated_id++;
+            uint32_t trace_is_left = generated_id++;
+            uint32_t trace_selected_offset = generated_id++;
+            uint32_t trace_origin_x_local = generated_id++;
+            uint32_t trace_origin_shifted_x_local = generated_id++;
+            uint32_t trace_origin_shifted_local = generated_id++;
+            uint32_t load_launch[] = {
+                (4u << 16) | SpvOpLoad,
+                v3uint_type,
+                trace_launch_id,
+                launch_id_var
+            };
+            uint32_t extract_launch_z[] = {
+                (5u << 16) | SpvOpCompositeExtract,
+                uint_type,
+                trace_launch_z,
+                trace_launch_id,
+                2
+            };
+            uint32_t compare_eye[] = {
+                (5u << 16) | SpvOpIEqual,
+                new_bool_type,
+                trace_is_left,
+                trace_launch_z,
+                uint_zero_const
+            };
+            uint32_t select_eye_offset[] = {
+                (6u << 16) | SpvOpSelect,
+                float_type,
+                trace_selected_offset,
+                trace_is_left,
+                right_const,
+                left_const
+            };
             uint32_t extract_origin_x[] = {
                 (5u << 16) | SpvOpCompositeExtract,
                 float_type,
-                trace_origin_x,
+                trace_origin_x_local,
                 trace_origin,
                 0
             };
             uint32_t shift_origin_x[] = {
                 (5u << 16) | SpvOpFAdd,
                 float_type,
-                trace_origin_shifted_x,
-                trace_origin_x,
-                selected_offset
+                trace_origin_shifted_x_local,
+                trace_origin_x_local,
+                trace_selected_offset
             };
             uint32_t insert_origin_x[] = {
                 (6u << 16) | SpvOpCompositeInsert,
                 v3float_type,
-                trace_origin_shifted,
-                trace_origin_shifted_x,
+                trace_origin_shifted_local,
+                trace_origin_shifted_x_local,
                 trace_origin,
                 0
             };
+            sb_push_n(&ob, load_launch, 4);
+            sb_push_n(&ob, extract_launch_z, 5);
+            sb_push_n(&ob, compare_eye, 5);
+            sb_push_n(&ob, select_eye_offset, 6);
             sb_push_n(&ob, extract_origin_x, 5);
             sb_push_n(&ob, shift_origin_x, 5);
             sb_push_n(&ob, insert_origin_x, 6);
             sb_push_n(&ob, &in[i], 7);
-            sb_push(&ob, trace_origin_shifted);
+            sb_push(&ob, trace_origin_shifted_local);
             sb_push_n(&ob, &in[i + 8], wc - 8);
             i += wc;
             continue;
         }
-        if (op == SpvOpImageRead &&
-            wc >= 5)
+        if (image_patchable &&
+            ((op == SpvOpImageRead && wc >= 5) ||
+             (op == SpvOpImageWrite && wc >= 4)))
         {
-            sb_push_n(&ob, &in[i], wc);
-            ob.w[ob.n - wc + 4] = new_coord;
-            i += wc;
-            continue;
-        }
-        if (op == SpvOpImageWrite &&
-            wc >= 4)
-        {
-            sb_push_n(&ob, &in[i], wc);
-            ob.w[ob.n - wc + 2] = new_coord;
-            i += wc;
-            continue;
+            uint32_t image_id = op == SpvOpImageWrite ? in[i + 1] : in[i + 3];
+            uint32_t coord_id = op == SpvOpImageWrite ? in[i + 2] : in[i + 4];
+            uint32_t coord_operand = op == SpvOpImageWrite ? 2 : 4;
+            uint32_t image_value_type = rt_spv_value_type(in, in_c, image_id);
+            uint32_t coord_type = rt_spv_value_type(in, in_c, coord_id);
+            uint32_t coord_scalar_type = 0;
+            uint32_t coord_components = 0;
+            for (size_t scan = 5; scan < in_c;)
+            {
+                uint32_t sw = in[scan] >> 16;
+                uint32_t sop = in[scan] & 0xffffu;
+                if (!sw || scan + sw > in_c)
+                    break;
+                if (sop == SpvOpTypeVector && sw >= 4 &&
+                    in[scan + 1] == coord_type)
+                {
+                    coord_scalar_type = in[scan + 2];
+                    coord_components = in[scan + 3];
+                    break;
+                }
+                scan += sw;
+            }
+            uint32_t coord_vector3_type =
+                coord_scalar_type == uint_type ? v3uint_type :
+                coord_scalar_type == int_type ? v3int_type : 0;
+            if (rt_spv_is_storage_image_2d(in, in_c, image_value_type) &&
+                rt_spv_storage_image_has_2d_access(
+                    in,
+                    in_c,
+                    image_value_type,
+                    int_type,
+                    uint_type) &&
+                coord_components == 2 &&
+                coord_vector3_type)
+            {
+                uint32_t local_launch = generated_id++;
+                uint32_t local_z_u = generated_id++;
+                uint32_t local_z = local_z_u;
+                uint32_t local_x = generated_id++;
+                uint32_t local_y = generated_id++;
+                uint32_t local_coord = generated_id++;
+                uint32_t load_launch[] = {
+                    (4u << 16) | SpvOpLoad,
+                    v3uint_type,
+                    local_launch,
+                    launch_id_var
+                };
+                uint32_t extract_z[] = {
+                    (5u << 16) | SpvOpCompositeExtract,
+                    uint_type,
+                    local_z_u,
+                    local_launch,
+                    2
+                };
+                uint32_t extract_x[] = {
+                    (5u << 16) | SpvOpCompositeExtract,
+                    coord_scalar_type,
+                    local_x,
+                    coord_id,
+                    0
+                };
+                uint32_t extract_y[] = {
+                    (5u << 16) | SpvOpCompositeExtract,
+                    coord_scalar_type,
+                    local_y,
+                    coord_id,
+                    1
+                };
+                if (coord_scalar_type == int_type)
+                {
+                    local_z = generated_id++;
+                    uint32_t cast_z[] = {
+                        (4u << 16) | SpvOpBitcast,
+                        int_type,
+                        local_z,
+                        local_z_u
+                    };
+                    sb_push_n(&ob, load_launch, 4);
+                    sb_push_n(&ob, extract_z, 5);
+                    sb_push_n(&ob, cast_z, 4);
+                }
+                else
+                {
+                    sb_push_n(&ob, load_launch, 4);
+                    sb_push_n(&ob, extract_z, 5);
+                }
+                uint32_t construct_coord[] = {
+                    (6u << 16) | SpvOpCompositeConstruct,
+                    coord_vector3_type,
+                    local_coord,
+                    local_x,
+                    local_y,
+                    local_z
+                };
+                sb_push_n(&ob, extract_x, 5);
+                sb_push_n(&ob, extract_y, 5);
+                sb_push_n(&ob, construct_coord, 6);
+                sb_push_n(&ob, &in[i], wc);
+                ob.w[ob.n - wc + coord_operand] = local_coord;
+                i += wc;
+                continue;
+            }
         }
         sb_push_n(&ob, &in[i], wc);
         i += wc;
     }
-    ob.w[3] = bound;
+    ob.w[3] = generated_id;
     *out = ob.w;
     *out_c = ob.n;
     STEREO_LOG(
