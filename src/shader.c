@@ -12942,54 +12942,30 @@ spirv_patch_stereo_raygen(
             uint32_t trace_direction = in[i + 9];
             uint32_t trace_direction_shifted = trace_direction;
             bool camera_ray_direction = false;
-            uint32_t direction_component[3] = {0, 0, 0};
-            uint32_t direction_component_count = 0;
-            uint32_t direction_function_id = 0;
-            for (size_t j = 5; j < in_c;)
+            uint32_t trace_direction_value = rt_spv_trace_ray_store_value(in, in_c, i, 9);
+            if (trace_direction_value && raygen_function_id)
             {
-                uint32_t jop = in[j] & 0xffffu;
-                uint32_t jwc = in[j] >> 16;
-                if (!jwc || j + jwc > in_c)
-                    break;
-                if (jop == SpvOpFunction)
-                    direction_function_id = jwc >= 3 ? in[j + 2] : 0;
-                else if (jop == SpvOpFunctionEnd)
-                    direction_function_id = 0;
-                else if (jop == SpvOpCompositeConstruct &&
-                    jwc == 6 &&
-                    in[j + 2] == trace_direction &&
-                    direction_function_id == raygen_function_id)
+                uint32_t scan_function_id = 0;
+                for (size_t j = 5; j < in_c;)
                 {
-                    direction_component[0] = in[j + 3];
-                    direction_component[1] = in[j + 4];
-                    direction_component[2] = in[j + 5];
-                    direction_component_count = 3;
-                    break;
-                }
-                j += jwc;
-            }
-            if (direction_component_count == 3)
-            {
-                uint32_t component_ext_inst_count = 0;
-                for (size_t c = 0; c < 3; ++c)
-                {
-                    for (size_t j = 5; j < in_c;)
+                    uint32_t jop = in[j] & 0xffffu;
+                    uint32_t jwc = in[j] >> 16;
+                    if (!jwc || j + jwc > in_c)
+                        break;
+                    if (jop == SpvOpFunction)
+                        scan_function_id = jwc >= 3 ? in[j + 2] : 0;
+                    else if ((jop == SpvOpMatrixTimesVector || jop == SpvOpVectorTimesMatrix) &&
+                        jwc >= 5 &&
+                        scan_function_id == raygen_function_id &&
+                        in[j + 2] == trace_direction_value)
                     {
-                        uint32_t jop = in[j] & 0xffffu;
-                        uint32_t jwc = in[j] >> 16;
-                        if (!jwc || j + jwc > in_c)
-                            break;
-                        if (jwc >= 5 &&
-                            jop == SpvOpExtInst &&
-                            in[j + 2] == direction_component[c])
-                        {
-                            component_ext_inst_count++;
-                            break;
-                        }
-                        j += jwc;
+                        camera_ray_direction = true;
+                        break;
                     }
+                    else if (jop == SpvOpFunctionEnd)
+                        scan_function_id = 0;
+                    j += jwc;
                 }
-                camera_ray_direction = component_ext_inst_count == 3;
             }
             uint32_t load_launch[] = {
                 (4u << 16) | SpvOpLoad,
