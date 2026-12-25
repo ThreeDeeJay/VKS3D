@@ -9393,7 +9393,10 @@ bool spirv_patch_stereo_fs(
                     bool target_is_runtime_array =
                     (variable_target_type == image->runtime_array_type &&
                         image->replacement_runtime_array_type);
-                    if (!owner_match)
+                    if (!owner_match &&
+                        !target_is_image &&
+                        !target_is_sampled &&
+                        !target_is_runtime_array)
                     {
                         STEREO_LOG(
                             "FS_VAR_OWNER_REJECT "
