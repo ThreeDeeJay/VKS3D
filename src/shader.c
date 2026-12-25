@@ -5755,7 +5755,8 @@ fs_scan_type_instruction(
         {
             for (uint32_t img = 0; img < s->n_img; ++img)
             {
-                if (s->images[img].id != ins[2])
+                if (s->images[img].id != ins[2] &&
+                    s->images[img].sampled_type_id != ins[2])
                     continue;
                 s->images[img].runtime_array_type = ins[1];
                 STEREO_LOG(
@@ -8530,10 +8531,15 @@ bool spirv_patch_stereo_fs(
                     image->replacement_type >= id_bound ||
                     emitted_type[image->replacement_runtime_array_type])
                     continue;
+                uint32_t replacement_element_type =
+                    element_type == image->sampled_type_id &&
+                    image->replacement_sampled_type ?
+                    image->replacement_sampled_type :
+                    image->replacement_type;
                 uint32_t w[3] = {
                     (3u << 16) | SpvOpTypeRuntimeArray,
                     image->replacement_runtime_array_type,
-                    image->replacement_type
+                    replacement_element_type
                 };
                 sb_push_n(&ob, w, 3);
                 emitted_type[image->replacement_runtime_array_type] = true;
@@ -9820,7 +9826,8 @@ bool spirv_patch_stereo_fs(
                 if (!image->stereo ||
                     !image->replacement_type ||
                     !image->replacement_pointer_type ||
-                    image->id != pointer_target)
+                    (image->id != pointer_target &&
+                        image->sampled_type_id != pointer_target))
                     continue;
                 replacement_pointer = image->replacement_pointer_type;
                 break;
@@ -12324,6 +12331,28 @@ spirv_patch_stereo_raygen(
             first_label = (uint32_t)i;
         }
         i += wc;
+        }
+        for (size_t j = 5; j < in_c;)
+        {
+            uint32_t jop = in[j] & 0xffffu;
+            uint32_t jwc = in[j] >> 16;
+            if (!jwc || j + jwc > in_c)
+                break;
+            if (jop == SpvOpTypeVector && jwc >= 4)
+            {
+                if (in[j + 2] == int_type)
+                {
+                    if (in[j + 3] == 2) v2int_type = in[j + 1];
+                    if (in[j + 3] == 3) v3int_type = in[j + 1];
+                }
+                if (in[j + 2] == uint_type && in[j + 3] == 3) v3uint_type = in[j + 1];
+                if (in[j + 2] == float_type)
+                {
+                    if (in[j + 3] == 3) v3float_type = in[j + 1];
+                    if (in[j + 3] == 4) v4float_type = in[j + 1];
+                }
+            }
+            j += jwc;
         }
         if (origin_vec)
         {
