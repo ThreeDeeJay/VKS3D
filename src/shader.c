@@ -9832,7 +9832,8 @@ bool spirv_patch_stereo_fs(
                 replacement_pointer = image->replacement_pointer_type;
                 break;
             }
-            if (replacement_pointer && in[i + 1] != replacement_pointer)
+            bool copy_source_matches = op != SpvOpCopyObject || rt_spv_value_type(ob.w, ob.n, in[i + 3]) == replacement_pointer;
+            if (replacement_pointer && in[i + 1] != replacement_pointer && copy_source_matches)
             {
                 uint32_t replacement_target = 0;
                 for (size_t scan = 5; scan < ob.n;)
@@ -12011,6 +12012,7 @@ rt_spv_value_type(
         if (!wc || i + wc > words)
             break;
         bool has_result =
+            op == SpvOpVariable ||
             op == SpvOpLoad ||
             op == SpvOpImage ||
             op == SpvOpFunctionParameter ||
@@ -12158,6 +12160,7 @@ spirv_patch_stereo_raygen(
     uint32_t first_function = 0;
     uint32_t first_function_id = 0;
     uint32_t current_function_id = 0;
+    uint32_t raygen_function_id = 0;
     uint32_t origin_function_id = 0;
     uint32_t ray_ndc_function_id = 0;
     uint32_t trace_function_id = 0;
@@ -12188,6 +12191,8 @@ spirv_patch_stereo_raygen(
         STEREO_LOG("RT_PATCH_SCAN_BAD i=%zu op=%u wc=%u words=%zu", i, op, wc, in_c);
         return false;
         }
+        if (op == SpvOpEntryPoint && wc >= 4 && in[i + 1] == SpvExecutionModelRayGenerationKHR && !raygen_function_id)
+            raygen_function_id = in[i + 2];
         if (in[i + 1] >= bound && in[i + 1] <= bound + 32)
             STEREO_LOG("RT_PATCH_HIGH_OPERAND i=%zu op=%u word1=%u wc=%u", i, op, in[i + 1], wc);
         if (wc >= 3 && in[i + 2] >= bound && in[i + 2] <= bound + 32)
@@ -12272,7 +12277,7 @@ spirv_patch_stereo_raygen(
             if (!image_write_coord)
                 image_write_coord = in[i + 2];
         }
-        else if ((op == SpvOpMatrixTimesVector || op == SpvOpVectorTimesMatrix) && wc >= 5)
+        else if ((op == SpvOpMatrixTimesVector || op == SpvOpVectorTimesMatrix) && wc >= 5 && current_function_id == raygen_function_id)
         {
             matrix_times_vector_count++;
             STEREO_LOG(
@@ -12316,7 +12321,7 @@ spirv_patch_stereo_raygen(
         else if (op == SpvOpFunction)
         {
             current_function_id = wc >= 3 ? in[i + 2] : 0;
-            if (!first_function)
+            if (!first_function && current_function_id == raygen_function_id)
             {
                 first_function = (uint32_t)i;
                 first_function_id = current_function_id;
@@ -12365,6 +12370,8 @@ spirv_patch_stereo_raygen(
                 if (jwc >= 3 &&
                     in[j + 2] == origin_vec &&
                     (jop == SpvOpLoad ||
+                     jop == SpvOpMatrixTimesVector ||
+                     jop == SpvOpVectorTimesMatrix ||
                      jop == SpvOpCompositeConstruct ||
                      jop == SpvOpCompositeExtract ||
                      jop == SpvOpCompositeInsert ||
@@ -12841,6 +12848,11 @@ spirv_patch_stereo_raygen(
             uint32_t trace_origin_x_local = generated_id++;
             uint32_t trace_origin_shifted_x_local = generated_id++;
             uint32_t trace_origin_shifted_local = generated_id++;
+            uint32_t trace_direction = in[i + 9];
+            uint32_t trace_direction_x = generated_id++;
+            uint32_t trace_direction_offset = generated_id++;
+            uint32_t trace_direction_shifted_x = generated_id++;
+            uint32_t trace_direction_shifted = generated_id++;
             uint32_t load_launch[] = {
                 (4u << 16) | SpvOpLoad,
                 v3uint_type,
@@ -12891,6 +12903,35 @@ spirv_patch_stereo_raygen(
                 trace_origin,
                 0
             };
+            uint32_t extract_direction_x[] = {
+                (5u << 16) | SpvOpCompositeExtract,
+                float_type,
+                trace_direction_x,
+                trace_direction,
+                0
+            };
+            uint32_t direction_offset[] = {
+                (5u << 16) | SpvOpFMul,
+                float_type,
+                trace_direction_offset,
+                trace_selected_offset,
+                conv_const
+            };
+            uint32_t shift_direction_x[] = {
+                (5u << 16) | SpvOpFAdd,
+                float_type,
+                trace_direction_shifted_x,
+                trace_direction_x,
+                trace_direction_offset
+            };
+            uint32_t insert_direction_x[] = {
+                (6u << 16) | SpvOpCompositeInsert,
+                v3float_type,
+                trace_direction_shifted,
+                trace_direction_shifted_x,
+                trace_direction,
+                0
+            };
             sb_push_n(&ob, load_launch, 4);
             sb_push_n(&ob, extract_launch_z, 5);
             sb_push_n(&ob, compare_eye, 5);
@@ -12898,9 +12939,15 @@ spirv_patch_stereo_raygen(
             sb_push_n(&ob, extract_origin_x, 5);
             sb_push_n(&ob, shift_origin_x, 5);
             sb_push_n(&ob, insert_origin_x, 6);
+            sb_push_n(&ob, extract_direction_x, 5);
+            sb_push_n(&ob, direction_offset, 5);
+            sb_push_n(&ob, shift_direction_x, 5);
+            sb_push_n(&ob, insert_direction_x, 6);
             sb_push_n(&ob, &in[i], 7);
             sb_push(&ob, trace_origin_shifted_local);
-            sb_push_n(&ob, &in[i + 8], wc - 8);
+            sb_push(&ob, in[i + 8]);
+            sb_push(&ob, trace_direction_shifted);
+            sb_push_n(&ob, &in[i + 10], wc - 10);
             i += wc;
             continue;
         }
