@@ -12203,6 +12203,13 @@ spirv_patch_stereo_raygen(
         return false;
     *out = NULL;
     *out_c = 0;
+    uint64_t spv_hash = hash_spv(in, in_c);
+    STEREO_LOG("RT_CLASSIFY hash=%016llx words=%zu", (unsigned long long)spv_hash, in_c);
+    if (stereo_skip_shader_patch(spv_hash))
+    {
+        STEREO_LOG("RT_SKIP_SHADER_PATCH hash=%016llx", (unsigned long long)spv_hash);
+        return false;
+    }
     uint32_t bound = in[3];
     uint32_t launch_id_var = 0;
     uint32_t launch_id_load = 0;
