@@ -13143,8 +13143,8 @@ spirv_patch_stereo_raygen(
                 float_type,
                 trace_selected_offset,
                 trace_is_left,
-                left_const,
-                right_const
+                right_const,
+                left_const
             };
             sb_push_n(&ob, load_launch, 4);
             sb_push_n(&ob, extract_launch_z, 5);
