@@ -12189,193 +12189,6 @@ rt_spv_trace_ray_store_value(
 }
 
 static bool
-rt_spv_find_instruction(
-    const uint32_t *w,
-    size_t words,
-    uint32_t value_id,
-    uint32_t wanted_op,
-    size_t *instruction)
-{
-    if (!w || !value_id || !instruction)
-        return false;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            break;
-        if (op == wanted_op && wc >= 3 && w[i + 2] == value_id)
-        {
-            *instruction = i;
-            return true;
-        }
-        i += wc;
-    }
-    return false;
-}
-
-static bool
-rt_spv_uniform_component(
-    const uint32_t *w,
-    size_t words,
-    uint32_t value_id,
-    uint32_t component,
-    uint32_t *load_id,
-    uint32_t *base_id)
-{
-    size_t extract_i = 0;
-    if (!rt_spv_find_instruction(w, words, value_id, SpvOpCompositeExtract, &extract_i) ||
-        (w[extract_i] >> 16) < 5 ||
-        w[extract_i + 4] != component)
-        return false;
-    uint32_t vector_id = w[extract_i + 3];
-    size_t load_i = 0;
-    if (!rt_spv_find_instruction(w, words, vector_id, SpvOpLoad, &load_i) ||
-        (w[load_i] >> 16) < 4)
-        return false;
-    uint32_t pointer = w[load_i + 3];
-    for (uint32_t depth = 0; depth < 8; ++depth)
-    {
-        size_t access_i = 0;
-        if (rt_spv_find_instruction(w, words, pointer, SpvOpAccessChain, &access_i) ||
-            rt_spv_find_instruction(w, words, pointer, SpvOpInBoundsAccessChain, &access_i))
-        {
-            pointer = w[access_i + 3];
-            continue;
-        }
-        size_t variable_i = 0;
-        if (!rt_spv_find_instruction(w, words, pointer, SpvOpVariable, &variable_i) ||
-            (w[variable_i] >> 16) < 4 ||
-            w[variable_i + 3] != SpvStorageClassUniform)
-            return false;
-        if (load_id)
-            *load_id = vector_id;
-        if (base_id)
-            *base_id = pointer;
-        return true;
-    }
-    return false;
-}
-
-static bool
-rt_spv_uniform_vec3_source(
-    const uint32_t *w,
-    size_t words,
-    uint32_t vector_id,
-    uint32_t *load_id,
-    uint32_t *base_id,
-    uint32_t components[3])
-{
-    size_t construct_i = 0;
-    if (!rt_spv_find_instruction(w, words, vector_id, SpvOpCompositeConstruct, &construct_i) ||
-        (w[construct_i] >> 16) < 6)
-        return false;
-    uint32_t source_load = 0;
-    uint32_t source_base = 0;
-    for (uint32_t c = 0; c < 3; ++c)
-    {
-        uint32_t component_load = 0;
-        uint32_t component_base = 0;
-        components[c] = w[construct_i + 3 + c];
-        if (!rt_spv_uniform_component(
-                w, words, components[c], c,
-                &component_load, &component_base))
-            return false;
-        if (!c)
-        {
-            source_load = component_load;
-            source_base = component_base;
-        }
-        else if (component_load != source_load || component_base != source_base)
-            return false;
-    }
-    if (load_id)
-        *load_id = source_load;
-    if (base_id)
-        *base_id = source_base;
-    return true;
-}
-
-static bool
-rt_spv_fma_basis_component(
-    const uint32_t *w,
-    size_t words,
-    uint32_t value_id,
-    uint32_t *basis_component,
-    uint32_t *pixel_component)
-{
-    for (uint32_t depth = 0; depth < 8; ++depth)
-    {
-        size_t def_i = 0;
-        if (!rt_spv_find_instruction(w, words, value_id, SpvOpExtInst, &def_i))
-            break;
-        uint32_t wc = w[def_i] >> 16;
-        if (wc < 8 || w[def_i + 4] != 50u)
-            break;
-        value_id = w[def_i + 7];
-    }
-    size_t mul_i = 0;
-    if (!rt_spv_find_instruction(w, words, value_id, SpvOpFMul, &mul_i) ||
-        (w[mul_i] >> 16) < 5)
-        return false;
-    if (basis_component)
-        *basis_component = w[mul_i + 3];
-    if (pixel_component)
-        *pixel_component = w[mul_i + 4];
-    return true;
-}
-
-static bool
-rt_spv_classify_primary_camera_ray(
-    const uint32_t *w,
-    size_t words,
-    uint32_t origin_id,
-    uint32_t direction_id,
-    uint32_t right_components[3],
-    uint32_t origin_components[3])
-{
-    uint32_t origin_load = 0;
-    uint32_t origin_base = 0;
-    if (!rt_spv_uniform_vec3_source(
-            w, words, origin_id,
-            &origin_load, &origin_base, origin_components))
-        return false;
-    size_t direction_i = 0;
-    if (!rt_spv_find_instruction(w, words, direction_id, SpvOpCompositeConstruct, &direction_i) ||
-        (w[direction_i] >> 16) < 6)
-        return false;
-    uint32_t basis_load = 0;
-    uint32_t basis_base = 0;
-    uint32_t pixel_component = 0;
-    for (uint32_t c = 0; c < 3; ++c)
-    {
-        uint32_t pixel = 0;
-        if (!rt_spv_fma_basis_component(
-                w, words, w[direction_i + 3 + c],
-                &right_components[c], &pixel))
-            return false;
-        if (!c)
-            pixel_component = pixel;
-        else if (pixel != pixel_component)
-            return false;
-        uint32_t component_load = 0;
-        uint32_t component_base = 0;
-        if (!rt_spv_uniform_component(
-                w, words, right_components[c], c,
-                &component_load, &component_base))
-            return false;
-        if (!c)
-        {
-            basis_load = component_load;
-            basis_base = component_base;
-        }
-        else if (component_load != basis_load || component_base != basis_base)
-            return false;
-    }
-    return origin_base == basis_base && origin_load != basis_load;
-}
-
-static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
     size_t in_c,
@@ -12514,7 +12327,7 @@ spirv_patch_stereo_raygen(
         {
             launch_id_load = in[i + 2];
         }
-        else if (op == SpvOpTraceRayKHR && wc >= 12 && current_function_id == raygen_function_id)
+        else if (op == SpvOpTraceRayKHR && wc >= 12)
         {
             trace_ray_count++;
             if (!first_trace_ray)
@@ -12888,7 +12701,6 @@ spirv_patch_stereo_raygen(
     sb_push_n(&ob, in, 5);
     size_t first_function_pos = first_function;
     size_t stereo_insert_pos = 0;
-    uint32_t primary_ray_patched = 0;
     for (size_t s = first_label; s < in_c;)
     {
         uint32_t sop = in[s] & 0xffffu;
@@ -13126,96 +12938,145 @@ spirv_patch_stereo_raygen(
         }
         if (trace_ray_fallback && op == SpvOpTraceRayKHR && wc >= 12)
         {
-            uint32_t right_components[3] = { 0, 0, 0 };
-            uint32_t origin_components[3] = { 0, 0, 0 };
-            if ((uint32_t)i == first_trace_ray &&
-                rt_spv_classify_primary_camera_ray(
-                    in, in_c, in[i + 7], in[i + 9],
-                    right_components, origin_components))
+            uint32_t trace_origin = in[i + 7];
+            uint32_t trace_launch_id = generated_id++;
+            uint32_t trace_launch_z = generated_id++;
+            uint32_t trace_is_left = generated_id++;
+            uint32_t trace_selected_offset = generated_id++;
+            uint32_t trace_origin_x_local = generated_id++;
+            uint32_t trace_origin_shifted_x_local = generated_id++;
+            uint32_t trace_origin_shifted_local = generated_id++;
+            uint32_t trace_direction = in[i + 9];
+            uint32_t trace_direction_shifted = trace_direction;
+            bool camera_ray_direction = false;
+            uint32_t trace_direction_value = rt_spv_trace_ray_store_value(in, in_c, i, 9);
+            if (trace_direction_value && raygen_function_id)
             {
-                uint32_t offset_x = generated_id++;
-                uint32_t offset_y = generated_id++;
-                uint32_t offset_z = generated_id++;
-                uint32_t shifted_x = generated_id++;
-                uint32_t shifted_y = generated_id++;
-                uint32_t shifted_z = generated_id++;
-                uint32_t shifted_origin = generated_id++;
-                uint32_t mul_x[] = {
+                uint32_t scan_function_id = 0;
+                for (size_t j = 5; j < in_c;)
+                {
+                    uint32_t jop = in[j] & 0xffffu;
+                    uint32_t jwc = in[j] >> 16;
+                    if (!jwc || j + jwc > in_c)
+                        break;
+                    if (jop == SpvOpFunction)
+                        scan_function_id = jwc >= 3 ? in[j + 2] : 0;
+                    else if ((jop == SpvOpMatrixTimesVector || jop == SpvOpVectorTimesMatrix) &&
+                        jwc >= 5 &&
+                        scan_function_id == raygen_function_id &&
+                        in[j + 2] == trace_direction_value)
+                    {
+                        camera_ray_direction = true;
+                        break;
+                    }
+                    else if (jop == SpvOpFunctionEnd)
+                        scan_function_id = 0;
+                    j += jwc;
+                }
+            }
+            uint32_t load_launch[] = {
+                (4u << 16) | SpvOpLoad,
+                v3uint_type,
+                trace_launch_id,
+                launch_id_var
+            };
+            uint32_t extract_launch_z[] = {
+                (5u << 16) | SpvOpCompositeExtract,
+                uint_type,
+                trace_launch_z,
+                trace_launch_id,
+                2
+            };
+            uint32_t compare_eye[] = {
+                (5u << 16) | SpvOpIEqual,
+                new_bool_type,
+                trace_is_left,
+                trace_launch_z,
+                uint_zero_const
+            };
+            uint32_t select_eye_offset[] = {
+                (6u << 16) | SpvOpSelect,
+                float_type,
+                trace_selected_offset,
+                trace_is_left,
+                right_const,
+                left_const
+            };
+            uint32_t extract_origin_x[] = {
+                (5u << 16) | SpvOpCompositeExtract,
+                float_type,
+                trace_origin_x_local,
+                trace_origin,
+                0
+            };
+            uint32_t shift_origin_x[] = {
+                (5u << 16) | SpvOpFAdd,
+                float_type,
+                trace_origin_shifted_x_local,
+                trace_origin_x_local,
+                trace_selected_offset
+            };
+            uint32_t insert_origin_x[] = {
+                (6u << 16) | SpvOpCompositeInsert,
+                v3float_type,
+                trace_origin_shifted_local,
+                trace_origin_shifted_x_local,
+                trace_origin,
+                0
+            };
+            sb_push_n(&ob, load_launch, 4);
+            sb_push_n(&ob, extract_launch_z, 5);
+            sb_push_n(&ob, compare_eye, 5);
+            sb_push_n(&ob, select_eye_offset, 6);
+            sb_push_n(&ob, extract_origin_x, 5);
+            sb_push_n(&ob, shift_origin_x, 5);
+            sb_push_n(&ob, insert_origin_x, 6);
+            if (camera_ray_direction)
+            {
+                uint32_t trace_direction_x = generated_id++;
+                uint32_t trace_direction_offset = generated_id++;
+                uint32_t trace_direction_shifted_x = generated_id++;
+                trace_direction_shifted = generated_id++;
+                uint32_t extract_direction_x[] = {
+                    (5u << 16) | SpvOpCompositeExtract,
+                    float_type,
+                    trace_direction_x,
+                    trace_direction,
+                    0
+                };
+                uint32_t direction_offset[] = {
                     (5u << 16) | SpvOpFMul,
                     float_type,
-                    offset_x,
-                    selected_offset,
-                    right_components[0]
+                    trace_direction_offset,
+                    trace_selected_offset,
+                    conv_const
                 };
-                uint32_t mul_y[] = {
-                    (5u << 16) | SpvOpFMul,
-                    float_type,
-                    offset_y,
-                    selected_offset,
-                    right_components[1]
-                };
-                uint32_t mul_z[] = {
-                    (5u << 16) | SpvOpFMul,
-                    float_type,
-                    offset_z,
-                    selected_offset,
-                    right_components[2]
-                };
-                uint32_t add_x[] = {
+                uint32_t shift_direction_x[] = {
                     (5u << 16) | SpvOpFAdd,
                     float_type,
-                    shifted_x,
-                    origin_components[0],
-                    offset_x
+                    trace_direction_shifted_x,
+                    trace_direction_x,
+                    trace_direction_offset
                 };
-                uint32_t add_y[] = {
-                    (5u << 16) | SpvOpFAdd,
-                    float_type,
-                    shifted_y,
-                    origin_components[1],
-                    offset_y
-                };
-                uint32_t add_z[] = {
-                    (5u << 16) | SpvOpFAdd,
-                    float_type,
-                    shifted_z,
-                    origin_components[2],
-                    offset_z
-                };
-                uint32_t construct_origin[] = {
-                    (6u << 16) | SpvOpCompositeConstruct,
+                uint32_t insert_direction_x[] = {
+                    (6u << 16) | SpvOpCompositeInsert,
                     v3float_type,
-                    shifted_origin,
-                    shifted_x,
-                    shifted_y,
-                    shifted_z
+                    trace_direction_shifted,
+                    trace_direction_shifted_x,
+                    trace_direction,
+                    0
                 };
-                sb_push_n(&ob, mul_x, 5);
-                sb_push_n(&ob, mul_y, 5);
-                sb_push_n(&ob, mul_z, 5);
-                sb_push_n(&ob, add_x, 5);
-                sb_push_n(&ob, add_y, 5);
-                sb_push_n(&ob, add_z, 5);
-                sb_push_n(&ob, construct_origin, 6);
-                uint32_t trace_copy[12];
-                memcpy(trace_copy, &in[i], sizeof(trace_copy));
-                trace_copy[7] = shifted_origin;
-                sb_push_n(&ob, trace_copy, 12);
-                primary_ray_patched++;
-                STEREO_LOG(
-                    "RT_PATCH_PRIMARY_CAMERA_RAY origin=%u right=%u,%u,%u offset=%u direction=%u",
-                    in[i + 7],
-                    right_components[0], right_components[1], right_components[2],
-                    selected_offset,
-                    in[i + 9]);
+                sb_push_n(&ob, extract_direction_x, 5);
+                sb_push_n(&ob, direction_offset, 5);
+                sb_push_n(&ob, shift_direction_x, 5);
+                sb_push_n(&ob, insert_direction_x, 6);
             }
-            else
-            {
-                sb_push_n(&ob, &in[i], wc);
-                STEREO_LOG(
-                    "RT_PATCH_TRACE_UNCHANGED i=%zu origin=%u direction=%u primary=%u",
-                    i, in[i + 7], in[i + 9], (uint32_t)i == first_trace_ray);
-            }
+            sb_push_n(&ob, &in[i], 7);
+            sb_push(&ob, trace_origin_shifted_local);
+            sb_push(&ob, in[i + 8]);
+            sb_push(&ob, trace_direction_shifted);
+            sb_push_n(&ob, &in[i + 10], wc - 10);
+            STEREO_LOG("RT_PATCH_TRACE_CLASSIFY i=%zu direction=%u resolved=%u camera=%u", i, trace_direction, trace_direction_value, camera_ray_direction);
             i += wc;
             continue;
         }
@@ -13345,7 +13206,7 @@ spirv_patch_stereo_raygen(
         lo,
         ro,
         conv);
-    if (trace_ray_fallback) STEREO_LOG("RT_PATCH_TRACE_ORIGIN_FALLBACK rays=%u primary_camera_rays=%u axis=camera_right", trace_ray_count, primary_ray_patched);
+    if (trace_ray_fallback) STEREO_LOG("RT_PATCH_TRACE_ORIGIN_FALLBACK rays=%u axis=world_x", trace_ray_count);
     return true;
 }
 
