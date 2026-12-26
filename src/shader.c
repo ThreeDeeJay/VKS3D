@@ -12681,8 +12681,8 @@ spirv_patch_stereo_raygen(
     float_type,
     selected_offset,
     eye_is_left,
-    right_const,
-    left_const
+    left_const,
+    right_const
     };
     uint32_t stereo_launch[] = {
         (4u << 16) | SpvOpLoad,
@@ -12999,8 +12999,8 @@ spirv_patch_stereo_raygen(
                 float_type,
                 trace_selected_offset,
                 trace_is_left,
-                right_const,
-                left_const
+                left_const,
+                right_const
             };
             uint32_t extract_origin_x[] = {
                 (5u << 16) | SpvOpCompositeExtract,
@@ -13206,7 +13206,7 @@ spirv_patch_stereo_raygen(
         lo,
         ro,
         conv);
-    if (trace_ray_fallback) STEREO_LOG("RT_PATCH_TRACE_ORIGIN_FALLBACK rays=%u axis=world_x", trace_ray_count);
+    if (trace_ray_fallback) STEREO_LOG("RT_PATCH_TRACE_ORIGIN_FALLBACK rays=%u axis=world_x eye_z0=left lo=%+.9f eye_z1=right ro=%+.9f", trace_ray_count, lo, ro);
     return true;
 }
 
