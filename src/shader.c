@@ -12820,8 +12820,8 @@ spirv_patch_stereo_raygen(
     float_type,
     selected_offset,
     eye_is_left,
-    right_const,
-    left_const
+    left_const,
+    right_const
     };
     uint32_t stereo_launch[] = {
         (4u << 16) | SpvOpLoad,
@@ -12832,6 +12832,7 @@ spirv_patch_stereo_raygen(
     float f_left = lo;
     float f_right = ro;
     float f_conv = conv;
+    STEREO_LOG("RT_PATCH_EYE_MAP launch_z0=left offset=%+.9f launch_z1=right offset=%+.9f", lo, ro);
     memcpy(&c_left[3], &f_left, sizeof(f_left));
     memcpy(&c_right[3], &f_right, sizeof(f_right));
     memcpy(&c_conv[3], &f_conv, sizeof(f_conv));
