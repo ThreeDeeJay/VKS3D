@@ -123,7 +123,7 @@ void stereo_write_ubo(StereoDevice *sd)
     StereoConfig eff = sd->stereo;
     if (eff.auto_mode != STEREO_AUTOCONV_OFF && eff.auto_valid) {
         eff.convergence = eff.auto_value;
-        stereo_config_compute_offsets(&eff);   /* parallel mode offsets use convergence */
+        stereo_config_compute_offsets(&eff);   /* recompute offsets for the effective config */
     }
     ubo->eye_offset[0] = eff.left_eye_offset;
     ubo->eye_offset[1] = eff.right_eye_offset;
@@ -133,8 +133,8 @@ void stereo_write_ubo(StereoDevice *sd)
             ? (1.0f / eff.convergence)
             : 0.0f;
     ubo->projection_mode = (float)eff.projection;
-    ubo->bg_expand = fmaxf(fabsf(eff.left_eye_offset  * eff.convergence),
-                           fabsf(eff.right_eye_offset * eff.convergence));
+    ubo->bg_expand = fmaxf(fabsf(eff.left_eye_offset),
+                           fabsf(eff.right_eye_offset));
     STEREO_LOG(
         "STEREO_UBO_WRITE left=%f right=%f conv=%f invconv=%f mode=%f",
         eff.left_eye_offset,

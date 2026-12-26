@@ -1382,14 +1382,14 @@ void hotkeys_poll(StereoDevice *sd)
         changed = true;
         STEREO_LOG("[Hotkey] Separation → %.4f", cfg->separation);
     }
-    /* In auto mode the convergence keys scale the multiplier instead
-     * (same direction as they move manual convergence). */
+    /* In auto mode the convergence keys scale the multiplier instead. */
     if (cfg->auto_mode != STEREO_AUTOCONV_OFF &&
         (steps[HOT_DEC_CONV] || steps[HOT_INC_CONV])) {
         float exponent = step_multiplier *
-            ((float)steps[HOT_DEC_CONV] - (float)steps[HOT_INC_CONV]);
+            ((float)steps[HOT_INC_CONV] - (float)steps[HOT_DEC_CONV]);
         cfg->auto_multiplier *= powf(1.0f + cfg->step_auto_multiplier, exponent);
         steps[HOT_DEC_CONV] = steps[HOT_INC_CONV] = 0;
+        changed = true;
         STEREO_LOG("[Hotkey] Auto-convergence multiplier -> %.5f", cfg->auto_multiplier);
     }
     if (rise & (1u << HOT_CYCLE_AUTO)) {
@@ -1398,15 +1398,13 @@ void hotkeys_poll(StereoDevice *sd)
         STEREO_LOG("[Hotkey] Auto-convergence -> %d", (int)cfg->auto_mode);
         Beep(440 + 220 * (int)cfg->auto_mode, 80);
     }
-    if (steps[HOT_DEC_CONV]) {
-        if (cfg->convergence < 1.0f) cfg->convergence += cfg->step_convergence * step_multiplier * (float)steps[HOT_DEC_CONV];
+    if (steps[HOT_DEC_CONV] || steps[HOT_INC_CONV]) {
+        float exponent = step_multiplier *
+            ((float)steps[HOT_INC_CONV] - (float)steps[HOT_DEC_CONV]);
+        if (cfg->convergence < 0.001f) cfg->convergence = 0.001f;
+        cfg->convergence *= powf(1.0f + cfg->step_convergence, exponent);
         changed = true;
-        STEREO_LOG("[Hotkey] Convergence → %.4f", cfg->convergence);
-    }
-    if (steps[HOT_INC_CONV]) {
-        if (cfg->convergence > 0.0f) cfg->convergence -= cfg->step_convergence * step_multiplier * (float)steps[HOT_INC_CONV];
-        changed = true;
-        STEREO_LOG("[Hotkey] Convergence → %.4f", cfg->convergence);
+        STEREO_LOG("[Hotkey] Convergence -> %.4f", cfg->convergence);
     }
 
     if (changed) {

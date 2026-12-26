@@ -2035,7 +2035,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             m->ft,
             bg_offset,
             sel,
-            cc_
+            c->cf1
         };
         sb_push_n(out, w, 5);
         if (c->procedural_sky)
@@ -2209,7 +2209,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
                 op_(SpvOpFMul, 5),
                 m->ft,
                 convmag,
-                pw,
+                sel,
                 cc_
             };
             sb_push_n(out, w, 5);
@@ -2220,7 +2220,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
                 m->ft,
                 tmp,
                 sel,
-                convmag
+                pw
             };
             sb_push_n(out, w, 5);
         }
@@ -2230,7 +2230,7 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
                 m->ft,
                 nx,
                 px,
-                sel
+                convmag
             };
             sb_push_n(out, w, 5);
         }
@@ -2413,8 +2413,8 @@ static bool emit_mesh_position_adjust(
             op_(SpvOpFMul, 5),
             m->ft,
             convmag,
-            pw,
-            cc
+            sel,
+                cc
         };
         sb_push_n(out, w, 5);
     }
@@ -2424,7 +2424,7 @@ static bool emit_mesh_position_adjust(
             m->ft,
             tmp,
             sel,
-            convmag
+                pw
         };
         sb_push_n(out, w, 5);
     }
@@ -2434,7 +2434,7 @@ static bool emit_mesh_position_adjust(
             m->ft,
             nx,
             px,
-            sel
+                convmag
         };
         sb_push_n(out, w, 5);
     }
@@ -3921,7 +3921,7 @@ bool spirv_patch_stereo_vertex(
             id_bg_expand,
             0
         };
-        float bg_expand = fmaxf(fabsf(lo * conv), fabsf(ro * conv));
+        float bg_expand = fmaxf(fabsf(lo), fabsf(ro));
         memcpy(&w[3], &bg_expand, sizeof(bg_expand));
         sb_push_n(&te, w, 4);
     }
@@ -12499,6 +12499,14 @@ spirv_patch_stereo_raygen(
             memcpy(raw_mtv, &in[i], sizeof(raw_mtv));
             raw_mtv[2] = ray_ndc_raw;
             sb_push_n(&ob, raw_mtv, 5);
+            uint32_t x_conv[] = {
+                (5u << 16) | SpvOpFMul,
+                float_type,
+                ray_conv,
+                selected_offset,
+                conv_const
+            };
+            sb_push_n(&ob, x_conv, 5);
             uint32_t p00_inv[] = {
                 (6u << 16) | SpvOpCompositeExtract,
                 float_type,
@@ -12511,7 +12519,7 @@ spirv_patch_stereo_raygen(
                 (5u << 16) | SpvOpFMul,
                 float_type,
                 eye_product,
-                selected_offset,
+                ray_conv,
                 inv_p00
             };
             uint32_t eye_neg[] = {
@@ -12579,21 +12587,13 @@ spirv_patch_stereo_raygen(
             sb_push_n(&ob, z, 5);
             sb_push_n(&ob, w, 5);
             //Off-axis projection
-            uint32_t x_conv[] = {
-                (5u << 16) | SpvOpFMul,
-                float_type,
-                ray_conv,
-                selected_offset,
-                conv_const
-            };
             uint32_t x_add[] = {
                 (5u << 16) | SpvOpFAdd,
                 float_type,
                 ray_new_x,
                 ray_x,
-                ray_conv
+                selected_offset
             };
-            sb_push_n(&ob, x_conv, 5);
             sb_push_n(&ob, x_add, 5);
             uint32_t construct[] = {
                 (7u << 16) | SpvOpCompositeConstruct,

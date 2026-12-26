@@ -187,7 +187,7 @@ void stereo_config_init(StereoConfig *cfg)
 
     /* ── stereo parameters ── */
     cfg->separation  = cfg_float("separation",  0.065f);
-    cfg->convergence = cfg_float("convergence", 0.030f);
+    cfg->convergence = cfg_float("convergence", 1.0f);
 
     /* Sanity: separation must be positive.  Convergence must be in [0, sep).
      * If sep <= 0 or conv >= sep, the net eye offset is zero or reversed,
@@ -248,7 +248,7 @@ void stereo_config_init(StereoConfig *cfg)
 
     /* ── hotkey steps ── */
     cfg->step_separation  = cfg_float("step_separation",  0.005f);
-    cfg->step_convergence = cfg_float("step_convergence", 0.005f);
+    cfg->step_convergence = cfg_float("step_convergence", 0.05f);
     cfg_str("hotkey_separation_decrease", "VK_CONTROL+VK_F3", cfg->hotkey_separation_decrease, sizeof(cfg->hotkey_separation_decrease));
     cfg_str("hotkey_separation_increase", "VK_CONTROL+VK_F4", cfg->hotkey_separation_increase, sizeof(cfg->hotkey_separation_increase));
     cfg_str("hotkey_convergence_decrease", "VK_CONTROL+VK_F5", cfg->hotkey_convergence_decrease, sizeof(cfg->hotkey_convergence_decrease));
@@ -264,7 +264,7 @@ void stereo_config_init(StereoConfig *cfg)
         cfg->auto_mode = !_stricmp(ac, "hard") ? STEREO_AUTOCONV_HARD :
                          !_stricmp(ac, "soft") ? STEREO_AUTOCONV_SOFT : STEREO_AUTOCONV_OFF;
     }
-    cfg->auto_multiplier      = cfg_float("autoconvergence_multiplier", 1.0f);
+    cfg->auto_multiplier      = cfg_float("autoconvergence_multiplier", 0.1f);
     cfg->auto_threshold       = cfg_float("autoconvergence_threshold",  0.10f);
     cfg->auto_smoothing       = cfg_float("autoconvergence_smoothing",  0.5f);
     cfg->step_auto_multiplier = cfg_float("step_autoconvergence_multiplier", 0.05f);
@@ -301,33 +301,13 @@ void stereo_config_init(StereoConfig *cfg)
 
 void stereo_config_compute_offsets(StereoConfig *cfg)
 {
-    /* Stereo eye offsets.
-
-       Parallel:
-           left  = -(sep/2) + (conv/2)
-           right = +(sep/2) - (conv/2)
-
-       Off-axis:
-           left  = -(sep/2)
-           right = +(sep/2)
-
-       In off-axis mode convergence is applied later during
-       projection/frustum adjustment, not in the eye offsets.
-    */
+    /* Eye offsets depend on separation only: the disparity at infinity is fixed.
+     * Convergence (distance of the screen plane, in view units) is applied by the
+     * patched shaders:  clip.x += eyeOffset * (w - convergence)
+     */
     float half_sep = cfg->separation * 0.5f;
-
-    if (cfg->projection == STEREO_PROJECTION_PARALLEL)
-    {
-        float half_conv = cfg->convergence * 0.5f;
-
-        cfg->left_eye_offset  = -half_sep + half_conv;
-        cfg->right_eye_offset =  half_sep - half_conv;
-    }
-    else /* off-axis */
-    {
-        cfg->left_eye_offset  = -half_sep;
-        cfg->right_eye_offset =  half_sep;
-    }
+    cfg->left_eye_offset  = -half_sep;
+    cfg->right_eye_offset =  half_sep;
 
     if (cfg->flip_eyes)
     {

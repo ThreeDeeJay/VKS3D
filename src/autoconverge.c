@@ -1,10 +1,11 @@
 /*
  * autoconverge.c - depth-buffer driven auto-convergence
  *
- * The shader patch applies  x' = x + eye * (1 - conv * w), so zero parallax is
- * at w = 1/conv.  For a perspective projection 1/w is proportional to d
- * (reversed-Z) or (1 - d) (standard Z), hence:
- *     convergence = nearest_closeness * autoconvergence_multiplier
+ * The shader patch applies  clip.x += eye * (w - convergence), so convergence is
+ * the view distance of the screen plane.  For a perspective projection 1/w is
+ * proportional to d (reversed-Z) or (1 - d) (standard Z), hence:
+ *     convergence = autoconvergence_multiplier / nearest_closeness
+ * (the multiplier is roughly the game's near-plane distance).
  *
  * Flow: after a scene depth pass ends, copy its depth into a host-visible
  * buffer (inside the app's own command buffer) followed by a "complete" marker.
@@ -503,7 +504,7 @@ static bool ac_camera_cut(void)
 static void ac_apply(StereoDevice *sd)
 {
     StereoConfig *cfg = &sd->stereo;
-    float value = g_ac.current * cfg->auto_multiplier;
+    float value = cfg->auto_multiplier / fmaxf(g_ac.current, 1.0e-7f);
     if (value < 0.0f) value = 0.0f;
     if (cfg->auto_valid && fabsf(value - g_ac.written) <= 1.0e-4f * fmaxf(value, 1.0e-4f))
         return;
