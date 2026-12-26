@@ -12189,125 +12189,6 @@ rt_spv_trace_ray_store_value(
 }
 
 static bool
-rt_spv_launch_z0_is_left(
-    const uint32_t *w,
-    size_t words,
-    uint32_t launch_id_var)
-{
-    if (!w || !launch_id_var)
-        return false;
-    uint32_t launch_load = 0;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpLoad && wc >= 4 && w[i + 3] == launch_id_var)
-            launch_load = w[i + 2];
-        i += wc;
-    }
-    if (!launch_load)
-        return false;
-    uint32_t launch_z = 0;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpCompositeExtract && wc >= 5 &&
-            w[i + 3] == launch_load && w[i + 4] == 2)
-            launch_z = w[i + 2];
-        i += wc;
-    }
-    if (!launch_z)
-        return false;
-    uint32_t eye_condition = 0;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpIEqual && wc >= 5)
-        {
-            uint32_t other = 0;
-            if (w[i + 3] == launch_z)
-                other = w[i + 4];
-            else if (w[i + 4] == launch_z)
-                other = w[i + 3];
-            if (other)
-            {
-                for (size_t j = 5; j < words;)
-                {
-                    uint32_t jop = w[j] & 0xffffu;
-                    uint32_t jwc = w[j] >> 16;
-                    if (!jwc || j + jwc > words)
-                        break;
-                    if (jop == SpvOpConstant && jwc >= 4 &&
-                        w[j + 2] == other && w[j + 3] == 0)
-                    {
-                        eye_condition = w[i + 2];
-                        break;
-                    }
-                    j += jwc;
-                }
-            }
-        }
-        i += wc;
-    }
-    if (!eye_condition)
-        return false;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            break;
-        if (op == SpvOpSelect && wc >= 6 && w[i + 3] == eye_condition)
-        {
-            uint32_t first_id = w[i + 4];
-            uint32_t second_id = w[i + 5];
-            uint32_t first_bits = 0;
-            uint32_t second_bits = 0;
-            bool first_found = false;
-            bool second_found = false;
-            for (size_t j = 5; j < words;)
-            {
-                uint32_t jop = w[j] & 0xffffu;
-                uint32_t jwc = w[j] >> 16;
-                if (!jwc || j + jwc > words)
-                    break;
-                if (jop == SpvOpConstant && jwc >= 4)
-                {
-                    if (w[j + 2] == first_id)
-                    {
-                        first_bits = w[j + 3];
-                        first_found = true;
-                    }
-                    if (w[j + 2] == second_id)
-                    {
-                        second_bits = w[j + 3];
-                        second_found = true;
-                    }
-                }
-                j += jwc;
-            }
-            if (first_found && second_found)
-            {
-                float first_value = 0.0f;
-                float second_value = 0.0f;
-                memcpy(&first_value, &first_bits, sizeof(first_value));
-                memcpy(&second_value, &second_bits, sizeof(second_value));
-                return first_value < second_value;
-            }
-        }
-        i += wc;
-    }
-    return false;
-}
-static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
     size_t in_c,
@@ -12632,11 +12513,6 @@ spirv_patch_stereo_raygen(
              trace_function_id != first_function_id);
         bool image_patchable = image_type &&
             (image_read_coord || image_write_coord);
-        bool launch_z0_is_left =
-            rt_spv_launch_z0_is_left(in, in_c, launch_id_var);
-        STEREO_LOG("RT_PATCH_EYE_CONVENTION launch_z0=%s detected=%u",
-            launch_z0_is_left ? "left" : "right",
-            launch_z0_is_left);
     STEREO_LOG("RT_PATCH_ID_BOUND header=%u trace_rays=%u fallback=%u", bound, trace_ray_count, trace_ray_fallback);
         if (!launch_id_var ||
         !first_function ||
@@ -12805,8 +12681,8 @@ spirv_patch_stereo_raygen(
     float_type,
     selected_offset,
     eye_is_left,
-    launch_z0_is_left ? left_const : right_const,
-    launch_z0_is_left ? right_const : left_const
+    right_const,
+    left_const
     };
     uint32_t stereo_launch[] = {
         (4u << 16) | SpvOpLoad,
@@ -13123,8 +12999,8 @@ spirv_patch_stereo_raygen(
                 float_type,
                 trace_selected_offset,
                 trace_is_left,
-                launch_z0_is_left ? left_const : right_const,
-                launch_z0_is_left ? right_const : left_const
+                right_const,
+                left_const
             };
             uint32_t extract_origin_x[] = {
                 (5u << 16) | SpvOpCompositeExtract,
