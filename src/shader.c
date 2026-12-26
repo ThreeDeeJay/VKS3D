@@ -12189,6 +12189,103 @@ rt_spv_trace_ray_store_value(
 }
 
 static bool
+rt_spv_trace_origin_has_launch_z_offset(
+    const uint32_t *w,
+    size_t words,
+    size_t trace_i,
+    uint32_t launch_id_var)
+{
+    if (!w || !launch_id_var || trace_i + 12 > words)
+        return false;
+    uint32_t launch_load = 0;
+    uint32_t launch_z = 0;
+    uint32_t zero_id = 0;
+    uint32_t eye_condition = 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpLoad && wc >= 4 && w[i + 3] == launch_id_var)
+            launch_load = w[i + 2];
+        else if (op == SpvOpConstant && wc >= 4 && w[i + 3] == 0)
+            zero_id = w[i + 2];
+        else if (op == SpvOpCompositeExtract && wc >= 5 && w[i + 3] == launch_load && w[i + 4] == 2)
+            launch_z = w[i + 2];
+        i += wc;
+    }
+    if (!launch_load || !launch_z || !zero_id)
+        return false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpIEqual && wc >= 5 &&
+            ((w[i + 3] == launch_z && w[i + 4] == zero_id) ||
+                (w[i + 4] == launch_z && w[i + 3] == zero_id)))
+        {
+            eye_condition = w[i + 2];
+            break;
+        }
+        i += wc;
+    }
+    if (!eye_condition)
+        return false;
+    uint32_t origin_id = w[trace_i + 7];
+    uint32_t origin_x = 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpCompositeInsert && wc >= 6 && w[i + 2] == origin_id && w[i + 5] == 0)
+        {
+            origin_x = w[i + 3];
+            break;
+        }
+        i += wc;
+    }
+    if (!origin_x)
+        return false;
+    uint32_t selected_offset = 0;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpFAdd && wc >= 5 && w[i + 2] == origin_x)
+        {
+            uint32_t a = w[i + 3];
+            uint32_t b = w[i + 4];
+            for (size_t j = 5; j < words;)
+            {
+                uint32_t jop = w[j] & 0xffffu;
+                uint32_t jwc = w[j] >> 16;
+                if (!jwc || j + jwc > words)
+                    break;
+                if (jop == SpvOpSelect && jwc >= 6 &&
+                    w[j + 3] == eye_condition &&
+                    (w[j + 2] == a || w[j + 2] == b))
+                {
+                    selected_offset = w[j + 2];
+                    break;
+                }
+                j += jwc;
+            }
+            if (selected_offset)
+                break;
+        }
+        i += wc;
+    }
+    return selected_offset != 0;
+}
+
+static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
     size_t in_c,
@@ -12938,6 +13035,13 @@ spirv_patch_stereo_raygen(
         }
         if (trace_ray_fallback && op == SpvOpTraceRayKHR && wc >= 12)
         {
+            if (rt_spv_trace_origin_has_launch_z_offset(in, in_c, i, launch_id_var))
+            {
+                STEREO_LOG("RT_PATCH_TRACE_NATIVE_EYE_OFFSET i=%zu origin=%u preserved=1", i, in[i + 7]);
+                sb_push_n(&ob, &in[i], wc);
+                i += wc;
+                continue;
+            }
             uint32_t trace_origin = in[i + 7];
             uint32_t trace_launch_id = generated_id++;
             uint32_t trace_launch_z = generated_id++;
