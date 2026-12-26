@@ -15,6 +15,7 @@
 #include <string.h>
 #include <math.h>
 #include "stereo_icd.h"
+#include "autoconverge.h"
 
 /* Forward decls (stereo.c) */
 StereoDevice *stereo_device_alloc(void);
@@ -118,21 +119,27 @@ void stereo_write_ubo(StereoDevice *sd)
         return;
     StereoUBO *ubo = (StereoUBO *)sd->stereo_ubo_map;
     memset(ubo, 0, sizeof(*ubo));
-    ubo->eye_offset[0] = sd->stereo.left_eye_offset;
-    ubo->eye_offset[1] = sd->stereo.right_eye_offset;
-    ubo->convergence   = sd->stereo.convergence;
+    /* auto-convergence overrides the manual value without overwriting it */
+    StereoConfig eff = sd->stereo;
+    if (eff.auto_mode != STEREO_AUTOCONV_OFF && eff.auto_valid) {
+        eff.convergence = eff.auto_value;
+        stereo_config_compute_offsets(&eff);   /* parallel mode offsets use convergence */
+    }
+    ubo->eye_offset[0] = eff.left_eye_offset;
+    ubo->eye_offset[1] = eff.right_eye_offset;
+    ubo->convergence   = eff.convergence;
     ubo->inv_convergence =
-        (sd->stereo.convergence > 1.0e-6f)
-            ? (1.0f / sd->stereo.convergence)
+        (eff.convergence > 1.0e-6f)
+            ? (1.0f / eff.convergence)
             : 0.0f;
-    ubo->projection_mode = (float)sd->stereo.projection;
-    ubo->bg_expand = fmaxf(fabsf(sd->stereo.left_eye_offset  * sd->stereo.convergence),
-                           fabsf(sd->stereo.right_eye_offset * sd->stereo.convergence));
+    ubo->projection_mode = (float)eff.projection;
+    ubo->bg_expand = fmaxf(fabsf(eff.left_eye_offset  * eff.convergence),
+                           fabsf(eff.right_eye_offset * eff.convergence));
     STEREO_LOG(
         "STEREO_UBO_WRITE left=%f right=%f conv=%f invconv=%f mode=%f",
-        sd->stereo.left_eye_offset,
-        sd->stereo.right_eye_offset,
-        sd->stereo.convergence,
+        eff.left_eye_offset,
+        eff.right_eye_offset,
+        eff.convergence,
         ubo->inv_convergence,
         ubo->projection_mode);
 }
@@ -415,6 +422,7 @@ stereo_DestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator)
             sd->real.DestroyShaderModule(sd->real_device, sd->tmp_modules[i], NULL);
     }
     sd->tmp_module_count = 0;
+    autoconv_destroy(sd);
     nv3d_destroy(sd);   /* no-op unless NV3D was used */
     for (uint32_t i = 0; i < sd->shader_cache_count; i++)
     {

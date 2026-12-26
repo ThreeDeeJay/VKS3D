@@ -196,6 +196,12 @@ typedef enum StereoProjectionMode {
     STEREO_PROJECTION_OFF_AXIS = 1
 } StereoProjectionMode;
 
+typedef enum StereoAutoConvergence {
+    STEREO_AUTOCONV_OFF  = 0,
+    STEREO_AUTOCONV_SOFT = 1,
+    STEREO_AUTOCONV_HARD = 2
+} StereoAutoConvergence;
+
 typedef struct StereoConfig {
     bool                    enabled;
     float                   separation;
@@ -227,6 +233,14 @@ typedef struct StereoConfig {
     char                    hotkey_save_settings[64];
     uint64_t                dyn_addr;   /* device address of StereoUBO (0 = bake offsets into shaders) */
     bool                    nv3d_tracked_game;
+    StereoAutoConvergence   auto_mode;
+    float                   auto_multiplier;
+    float                   auto_threshold;     /* soft: relative dead zone          */
+    float                   auto_smoothing;     /* soft: easing time constant, seconds */
+    float                   step_auto_multiplier;
+    char                    hotkey_autoconvergence_cycle[64];
+    float                   auto_value;         /* runtime: replaces convergence     */
+    bool                    auto_valid;         /* runtime                           */
 } StereoConfig;
 
 void stereo_config_init(StereoConfig *cfg);

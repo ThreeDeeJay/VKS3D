@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "stereo_icd.h"
+#include "autoconverge.h"
 
 #define STEREO_VIEW_MASK        0x3u
 #define STEREO_CORRELATION_MASK 0x3u
@@ -32,7 +33,9 @@ static VkResult create_patched_rp(StereoDevice *sd,
 {
     bool needs_patch = false;
     for (uint32_t i = 0; i < pCI->attachmentCount; i++)
-        if (pCI->pAttachments[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+        if (pCI->pAttachments[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ||
+            (autoconv_is_depth_format(pCI->pAttachments[i].format) &&
+             pCI->pAttachments[i].storeOp != VK_ATTACHMENT_STORE_OP_STORE))
             { needs_patch = true; break; }
     if (!needs_patch)
         return sd->real.CreateRenderPass(sd->real_device, pCI, pA, pRP);
@@ -40,6 +43,8 @@ static VkResult create_patched_rp(StereoDevice *sd,
     if (!pa) return VK_ERROR_OUT_OF_HOST_MEMORY;
     for (uint32_t i = 0; i < pCI->attachmentCount; i++) {
         pa[i] = pCI->pAttachments[i];
+        if (autoconv_is_depth_format(pa[i].format))
+            pa[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE; /* auto-convergence */
         if (pa[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
             pa[i].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
@@ -133,6 +138,8 @@ static VkResult create_mv_rp(StereoDevice *sd,
         if (!pa) return VK_ERROR_OUT_OF_HOST_MEMORY;
         for (uint32_t i = 0; i < pCI->attachmentCount; i++) {
             pa[i] = pCI->pAttachments[i];
+            if (autoconv_is_depth_format(pa[i].format))
+                pa[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE; /* auto-convergence */
             if (pa[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
                 pa[i].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         }
@@ -259,6 +266,7 @@ stereo_CreateRenderPass(
     VkResult res = create_patched_rp(sd, pCreateInfo, pAllocator, pRenderPass);
     if (res != VK_SUCCESS)
         return res;
+    autoconv_renderpass(sd, *pRenderPass, pCreateInfo);
 
     if (sd->render_pass_count >= MAX_RENDER_PASSES)
         return VK_SUCCESS;
@@ -459,6 +467,8 @@ stereo_CreateRenderPass2KHR(
         if (!pa) return VK_ERROR_OUT_OF_HOST_MEMORY;
         for (uint32_t i = 0; i < ac; i++) {
             pa[i] = pCreateInfo->pAttachments[i];
+            if (autoconv_is_depth_format(pa[i].format))
+                pa[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE; /* auto-convergence */
             if (pa[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
                 pa[i].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         }
@@ -469,6 +479,7 @@ stereo_CreateRenderPass2KHR(
     VkResult res = sd->real.CreateRenderPass2KHR(sd->real_device, &orig, pAllocator, pRenderPass);
     free(pa);
     if (res != VK_SUCCESS) return res;
+    autoconv_renderpass2(sd, *pRenderPass, pCreateInfo);
 
     if (sd->render_pass_count >= MAX_RENDER_PASSES) return VK_SUCCESS;
     CHECK_ARRAY_COUNT(sd->render_pass_count, MAX_RENDER_PASSES, "render_pass_count");
@@ -497,6 +508,8 @@ stereo_CreateRenderPass2KHR(
             if (!pa2) return VK_SUCCESS;
             for (uint32_t i = 0; i < ac; i++) {
                 pa2[i] = pCreateInfo->pAttachments[i];
+                if (autoconv_is_depth_format(pa2[i].format))
+                    pa2[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE; /* auto-convergence */
                 if (pa2[i].finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
                     pa2[i].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             }

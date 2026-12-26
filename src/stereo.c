@@ -257,6 +257,22 @@ void stereo_config_init(StereoConfig *cfg)
     cfg_str("hotkey_rate_decrease_modifier", "VK_MENU", cfg->hotkey_rate_decrease_modifier, sizeof(cfg->hotkey_rate_decrease_modifier));
     cfg_str("hotkey_save_settings", "VK_CONTROL+VK_F7", cfg->hotkey_save_settings, sizeof(cfg->hotkey_save_settings));
 
+    /* -- auto-convergence -- */
+    {
+        char ac[16];
+        cfg_str("autoconvergence", "off", ac, sizeof(ac));
+        cfg->auto_mode = !_stricmp(ac, "hard") ? STEREO_AUTOCONV_HARD :
+                         !_stricmp(ac, "soft") ? STEREO_AUTOCONV_SOFT : STEREO_AUTOCONV_OFF;
+    }
+    cfg->auto_multiplier      = cfg_float("autoconvergence_multiplier", 1.0f);
+    cfg->auto_threshold       = cfg_float("autoconvergence_threshold",  0.10f);
+    cfg->auto_smoothing       = cfg_float("autoconvergence_smoothing",  0.5f);
+    cfg->step_auto_multiplier = cfg_float("step_autoconvergence_multiplier", 0.05f);
+    cfg_str("hotkey_autoconvergence_cycle", "VK_CONTROL+VK_F8", cfg->hotkey_autoconvergence_cycle, sizeof(cfg->hotkey_autoconvergence_cycle));
+    cfg->auto_valid = false;
+    STEREO_LOG("Auto-convergence: mode=%d multiplier=%.4f threshold=%.4f smoothing=%.3f",
+               (int)cfg->auto_mode, cfg->auto_multiplier, cfg->auto_threshold, cfg->auto_smoothing);
+
     /* NV3D-Lib. */
     cfg->nv3d_tracked_game = cfg_bool("nv3d_tracked_game", true);
 

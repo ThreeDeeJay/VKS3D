@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "stereo_icd.h"
 #include "present_alt.h"
 #include "ini.h"
@@ -1192,6 +1193,7 @@ VkResult gpu_compose_present(StereoDevice *sd, StereoSwapchain *sc,
 #define HOT_DEC_CONV  2
 #define HOT_INC_CONV  3
 #define HOT_SAVE      4
+#define HOT_CYCLE_AUTO 5
 
 static double hotkey_repeat_rate = 10.0;
 #define HOTKEY_REPEAT_DELAY_MS 250
@@ -1294,15 +1296,16 @@ static bool hotkey_binding_down(const HotkeyBinding *binding)
 
 static uint32_t sample_hotkeys(const StereoConfig *cfg)
 {
-    HotkeyBinding bindings[5] = {
+    HotkeyBinding bindings[6] = {
         hotkey_parse(cfg->hotkey_separation_decrease),
         hotkey_parse(cfg->hotkey_separation_increase),
         hotkey_parse(cfg->hotkey_convergence_decrease),
         hotkey_parse(cfg->hotkey_convergence_increase),
-        hotkey_parse(cfg->hotkey_save_settings)
+        hotkey_parse(cfg->hotkey_save_settings),
+        hotkey_parse(cfg->hotkey_autoconvergence_cycle)
     };
     uint32_t mask = 0;
-    for (uint32_t i = 0; i < 5; i++)
+    for (uint32_t i = 0; i < 6; i++)
         if (hotkey_binding_down(&bindings[i])) mask |= (1u << i);
     return mask;
 }
@@ -1379,6 +1382,22 @@ void hotkeys_poll(StereoDevice *sd)
         changed = true;
         STEREO_LOG("[Hotkey] Separation → %.4f", cfg->separation);
     }
+    /* In auto mode the convergence keys scale the multiplier instead
+     * (same direction as they move manual convergence). */
+    if (cfg->auto_mode != STEREO_AUTOCONV_OFF &&
+        (steps[HOT_DEC_CONV] || steps[HOT_INC_CONV])) {
+        float exponent = step_multiplier *
+            ((float)steps[HOT_DEC_CONV] - (float)steps[HOT_INC_CONV]);
+        cfg->auto_multiplier *= powf(1.0f + cfg->step_auto_multiplier, exponent);
+        steps[HOT_DEC_CONV] = steps[HOT_INC_CONV] = 0;
+        STEREO_LOG("[Hotkey] Auto-convergence multiplier -> %.5f", cfg->auto_multiplier);
+    }
+    if (rise & (1u << HOT_CYCLE_AUTO)) {
+        cfg->auto_mode = (StereoAutoConvergence)(((int)cfg->auto_mode + 1) % 3);
+        changed = true;
+        STEREO_LOG("[Hotkey] Auto-convergence -> %d", (int)cfg->auto_mode);
+        Beep(440 + 220 * (int)cfg->auto_mode, 80);
+    }
     if (steps[HOT_DEC_CONV]) {
         if (cfg->convergence < 1.0f) cfg->convergence += cfg->step_convergence * step_multiplier * (float)steps[HOT_DEC_CONV];
         changed = true;
@@ -1401,6 +1420,10 @@ void hotkeys_poll(StereoDevice *sd)
         const char *ini = sd->local_ini[0] ? sd->local_ini : sd->global_ini;
         ini_write_float(ini, "VKS3D", "separation",  cfg->separation);
         ini_write_float(ini, "VKS3D", "convergence", cfg->convergence);
+        ini_write_str(ini, "VKS3D", "autoconvergence",
+                      cfg->auto_mode == STEREO_AUTOCONV_HARD ? "hard" :
+                      cfg->auto_mode == STEREO_AUTOCONV_SOFT ? "soft" : "off");
+        ini_write_float(ini, "VKS3D", "autoconvergence_multiplier", cfg->auto_multiplier);
         ini_write_bool(ini, "VKS3D", "mono_ui", cfg->mono_ui);
         ini_write_bool(ini, "VKS3D", "mono_shadow", cfg->mono_shadow);
         ini_write_bool(ini, "VKS3D", "mono_fullscreen_quad", cfg->mono_fullscreen_quad);

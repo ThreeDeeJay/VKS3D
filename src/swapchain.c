@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "stereo_icd.h"
+#include "autoconverge.h"
 #include "dxgi_output.h"
 #include "present_alt.h"
 #include "present_nv3d.h"
@@ -1218,6 +1219,7 @@ stereo_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
     }
 
     hotkeys_poll(sd);
+    autoconv_frame(sd);
 
     VkResult result = VK_SUCCESS;
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
@@ -1343,8 +1345,8 @@ static bool is_depth_format(VkFormat fmt)
     }
 }
 
-VKAPI_ATTR VkResult VKAPI_CALL
-stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+static VkResult
+create_image_inner(VkDevice device, const VkImageCreateInfo *pCreateInfo,
                    const VkAllocationCallbacks *pAllocator, VkImage *pImage)
 {
     STEREO_LOG("CALLED stereo_CreateImage");
@@ -1575,8 +1577,31 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
     return res;
 }
 
+/* -- wrapper: make depth readable for auto-convergence --------------------- */
 VKAPI_ATTR VkResult VKAPI_CALL
-stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo,
+stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+                   const VkAllocationCallbacks *pAllocator, VkImage *pImage)
+{
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (!sd) return VK_ERROR_DEVICE_LOST;
+    VkImageCreateInfo ci = *pCreateInfo;
+    if (sd->stereo.enabled &&
+        (ci.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+        !(ci.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) &&
+        ci.samples == VK_SAMPLE_COUNT_1_BIT && ci.imageType == VK_IMAGE_TYPE_2D)
+        ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkResult res = create_image_inner(device, &ci, pAllocator, pImage);
+    if (res == VK_SUCCESS) {
+        uint32_t layers = ci.arrayLayers;
+        for (uint32_t i = 0; i < sd->intercepted_depth_count; i++)
+            if (sd->intercepted_depth[i] == *pImage) { layers = 2; break; }
+        autoconv_image(sd, *pImage, &ci, layers);
+    }
+    return res;
+}
+
+static VkResult
+create_image_view_inner(VkDevice device, const VkImageViewCreateInfo *pCreateInfo,
                        const VkAllocationCallbacks *pAllocator, VkImageView *pView)
 {
     STEREO_LOG("CALLED stereo_CreateImageView");
@@ -1794,6 +1819,17 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         }
     }
     return _r;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo,
+                       const VkAllocationCallbacks *pAllocator, VkImageView *pView)
+{
+    VkResult res = create_image_view_inner(device, pCreateInfo, pAllocator, pView);
+    StereoDevice *sd = stereo_device_from_handle(device);
+    if (res == VK_SUCCESS && sd)
+        autoconv_view(sd, *pView, pCreateInfo);
+    return res;
 }
 
 VKAPI_ATTR void VKAPI_CALL

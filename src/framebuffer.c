@@ -14,6 +14,7 @@
 
 #include <string.h>
 #include "stereo_icd.h"
+#include "autoconverge.h"
 
 StereoDevice* stereo_device_from_command_buffer(VkCommandBuffer cb);
 
@@ -277,6 +278,8 @@ stereo_CreateFramebuffer(
         (void*)pCreateInfo->renderPass);
     VkResult res = sd->real.CreateFramebuffer(sd->real_device, &fci, pAllocator, pFramebuffer);
     if (res == VK_SUCCESS)
+        autoconv_framebuffer(sd, *pFramebuffer, pCreateInfo);
+    if (res == VK_SUCCESS)
     {
         STEREO_LOG(
             "FB_CREATED fb=%p rp_used=%p mv=%p",
@@ -453,6 +456,15 @@ stereo_CmdBeginRenderPass(
     const VkRenderPassBeginInfo *pRenderPassBegin,
     VkSubpassContents            contents)
 {
+    {
+        extern StereoDevice g_devices[];
+        extern uint32_t     g_device_count;
+        for (uint32_t i = 0; i < g_device_count; i++)
+            if (g_devices[i].real_device) {
+                autoconv_begin_pass(&g_devices[i], commandBuffer, pRenderPassBegin);
+                break;
+            }
+    }
     STEREO_LOG("CALLED stereo_CmdBeginRenderPass");
     extern StereoDevice g_devices[];
     extern uint32_t     g_device_count;
@@ -902,6 +914,15 @@ stereo_CmdBeginRenderPass2(
     const VkRenderPassBeginInfo *pRenderPassBegin,
     const VkSubpassBeginInfo    *pSubpassBeginInfo)
 {
+    {
+        extern StereoDevice g_devices[];
+        extern uint32_t     g_device_count;
+        for (uint32_t i = 0; i < g_device_count; i++)
+            if (g_devices[i].real_device) {
+                autoconv_begin_pass(&g_devices[i], commandBuffer, pRenderPassBegin);
+                break;
+            }
+    }
     STEREO_LOG("CALLED stereo_CmdBeginRenderPass2");
     extern StereoDevice g_devices[];
     extern uint32_t     g_device_count;
@@ -1023,6 +1044,7 @@ stereo_CmdEndRenderPass(VkCommandBuffer commandBuffer)
         }
     }
     sd->real.CmdEndRenderPass(commandBuffer);
+    autoconv_end_pass(sd, commandBuffer);
 }
 
 /* -- copy/blit into stereo swapchain images ----------------------------------
@@ -1397,6 +1419,8 @@ stereo_CmdBeginRendering(
     //    sd->real.CmdBeginRendering,
     //    modified.viewMask,
     //    modified.layerCount);
+    VkRenderingAttachmentInfo ac_depth;
+    autoconv_begin_rendering(sd, commandBuffer, &modified, &ac_depth);
     sd->real.CmdBeginRendering(
         commandBuffer,
         &modified);
@@ -1431,6 +1455,7 @@ stereo_CmdEndRendering(
     //    "END_RENDERING FORWARD real=%p",
     //    sd->real.CmdEndRendering);
     sd->real.CmdEndRendering(commandBuffer);
+    autoconv_end_pass(sd, commandBuffer);
 }
 
 VKAPI_ATTR void VKAPI_CALL

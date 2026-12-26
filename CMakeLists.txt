@@ -79,6 +79,7 @@ set(STEREO_SOURCES
     src/dxgi_output.c
     src/ini.c
     src/tes_inject.c
+    src/autoconverge.c
 )
 
 # ── Shader compilation ───────────────────────────────────────────────────────

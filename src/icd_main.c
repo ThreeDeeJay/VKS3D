@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "stereo_icd.h"
+#include "autoconverge.h"
 
 /* ── Global real-ICD get-instance-proc-addr ─────────────────────────────── */
 /* Set during CreateInstance from the loaded real ICD */
@@ -212,6 +213,10 @@ static PFN_vkVoidFunction get_instance_proc_addr_internal(
         return (PFN_vkVoidFunction)stereo_CreateFramebuffer;
     if (!strcmp(name, "vkDestroyFramebuffer"))
         return (PFN_vkVoidFunction)stereo_DestroyFramebuffer;
+    if (!strcmp(name, "vkBeginCommandBuffer"))
+        return (PFN_vkVoidFunction)stereo_BeginCommandBuffer;
+    if (!strcmp(name, "vkCmdEndRenderPass2") || !strcmp(name, "vkCmdEndRenderPass2KHR"))
+        return (PFN_vkVoidFunction)stereo_CmdEndRenderPass2;
     if (!strcmp(name, "vkCmdBeginRenderPass"))
         return (PFN_vkVoidFunction)stereo_CmdBeginRenderPass;
     if (!strcmp(name, "vkCmdBeginRenderPass2") || !strcmp(name, "vkCmdBeginRenderPass2KHR"))
@@ -362,6 +367,12 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
             }
         }
     }
+    GDPA_WRAP("vkBeginCommandBuffer",
+              stereo_BeginCommandBuffer);
+    GDPA_WRAP("vkCmdEndRenderPass2",
+              stereo_CmdEndRenderPass2);
+    GDPA_WRAP("vkCmdEndRenderPass2KHR",
+              stereo_CmdEndRenderPass2);
     GDPA_WRAP("vkCmdEndRenderPass",
               stereo_CmdEndRenderPass);
     GDPA_WRAP("vkCmdBeginRendering",
