@@ -12126,6 +12126,57 @@ rt_spv_storage_image_has_2d_access(
     return found;
 }
 
+static bool
+rt_spv_is_camera_ray_direction(
+    const uint32_t *w,
+    size_t words,
+    uint32_t direction)
+{
+    if (!w || !direction)
+        return false;
+    uint32_t component[3] = {0, 0, 0};
+    bool found_construct = false;
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffffu;
+        uint32_t wc = w[i] >> 16;
+        if (!wc || i + wc > words)
+            break;
+        if (op == SpvOpCompositeConstruct && wc == 6 && w[i + 2] == direction)
+        {
+            component[0] = w[i + 3];
+            component[1] = w[i + 4];
+            component[2] = w[i + 5];
+            found_construct = true;
+            break;
+        }
+        i += wc;
+    }
+    if (!found_construct)
+        return false;
+    for (uint32_t c = 0; c < 3; ++c)
+    {
+        bool found_fma = false;
+        for (size_t i = 5; i < words;)
+        {
+            uint32_t op = w[i] & 0xffffu;
+            uint32_t wc = w[i] >> 16;
+            if (!wc || i + wc > words)
+                break;
+            if (op == SpvOpExtInst && wc >= 6 &&
+                w[i + 2] == component[c] && w[i + 4] == 50u)
+            {
+                found_fma = true;
+                break;
+            }
+            i += wc;
+        }
+        if (!found_fma)
+            return false;
+    }
+    return true;
+}
+
 static uint32_t
 rt_spv_trace_ray_store_value(
     const uint32_t *w,
@@ -12948,31 +12999,17 @@ spirv_patch_stereo_raygen(
             uint32_t trace_origin_shifted_local = generated_id++;
             uint32_t trace_direction = in[i + 9];
             uint32_t trace_direction_shifted = trace_direction;
-            bool camera_ray_direction = false;
-            uint32_t trace_direction_value = rt_spv_trace_ray_store_value(in, in_c, i, 9);
-            if (trace_direction_value && raygen_function_id)
+            bool camera_ray_direction =
+                rt_spv_is_camera_ray_direction(in, in_c, trace_direction);
+            if (!camera_ray_direction)
             {
-                uint32_t scan_function_id = 0;
-                for (size_t j = 5; j < in_c;)
-                {
-                    uint32_t jop = in[j] & 0xffffu;
-                    uint32_t jwc = in[j] >> 16;
-                    if (!jwc || j + jwc > in_c)
-                        break;
-                    if (jop == SpvOpFunction)
-                        scan_function_id = jwc >= 3 ? in[j + 2] : 0;
-                    else if ((jop == SpvOpMatrixTimesVector || jop == SpvOpVectorTimesMatrix) &&
-                        jwc >= 5 &&
-                        scan_function_id == raygen_function_id &&
-                        in[j + 2] == trace_direction_value)
-                    {
-                        camera_ray_direction = true;
-                        break;
-                    }
-                    else if (jop == SpvOpFunctionEnd)
-                        scan_function_id = 0;
-                    j += jwc;
-                }
+                sb_push_n(&ob, &in[i], wc);
+                STEREO_LOG(
+                    "RT_PATCH_TRACE_CLASSIFY i=%zu direction=%u camera=0",
+                    i,
+                    trace_direction);
+                i += wc;
+                continue;
             }
             uint32_t load_launch[] = {
                 (4u << 16) | SpvOpLoad,
@@ -13076,7 +13113,7 @@ spirv_patch_stereo_raygen(
             sb_push(&ob, in[i + 8]);
             sb_push(&ob, trace_direction_shifted);
             sb_push_n(&ob, &in[i + 10], wc - 10);
-            STEREO_LOG("RT_PATCH_TRACE_CLASSIFY i=%zu direction=%u resolved=%u camera=%u", i, trace_direction, trace_direction_value, camera_ray_direction);
+            STEREO_LOG("RT_PATCH_TRACE_CLASSIFY i=%zu direction=%u camera=%u", i, trace_direction, camera_ray_direction);
             i += wc;
             continue;
         }
