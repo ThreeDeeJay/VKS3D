@@ -12188,94 +12188,6 @@ rt_spv_trace_ray_store_value(
     return stored_value;
 }
 
-static size_t
-rt_spv_find_definition(
-    const uint32_t *w,
-    size_t words,
-    uint32_t value_id)
-{
-    if (!w || !value_id)
-        return 0;
-    for (size_t i = 5; i < words;)
-    {
-        uint32_t op = w[i] & 0xffffu;
-        uint32_t wc = w[i] >> 16;
-        if (!wc || i + wc > words)
-            return 0;
-        if (spirv_get_result_id(op, &w[i], wc) == value_id)
-            return i;
-        i += wc;
-    }
-    return 0;
-}
-
-static bool
-rt_spv_trace_origin_has_launch_z_offset(
-    const uint32_t *w,
-    size_t words,
-    size_t trace_index,
-    uint32_t launch_id_var,
-    uint32_t uint_type)
-{
-    if (!w || !launch_id_var || !uint_type || trace_index + 8 >= words)
-        return false;
-    uint32_t origin_id = w[trace_index + 7];
-    size_t insert_i = rt_spv_find_definition(w, words, origin_id);
-    if (!insert_i || (w[insert_i] & 0xffffu) != SpvOpCompositeInsert ||
-        (w[insert_i] >> 16) < 6 || w[insert_i + 5] != 0)
-        return false;
-    uint32_t origin_x_id = w[insert_i + 3];
-    size_t add_i = rt_spv_find_definition(w, words, origin_x_id);
-    if (!add_i || (w[add_i] & 0xffffu) != SpvOpFAdd ||
-        (w[add_i] >> 16) < 5)
-        return false;
-    uint32_t select_id = 0;
-    size_t select_i = rt_spv_find_definition(w, words, w[add_i + 3]);
-    if (select_i && (w[select_i] & 0xffffu) == SpvOpSelect)
-        select_id = w[add_i + 3];
-    else
-    {
-        select_i = rt_spv_find_definition(w, words, w[add_i + 4]);
-        if (select_i && (w[select_i] & 0xffffu) == SpvOpSelect)
-            select_id = w[add_i + 4];
-    }
-    if (!select_i || !select_id || (w[select_i] >> 16) < 6)
-        return false;
-    uint32_t condition_id = w[select_i + 3];
-    size_t equal_i = rt_spv_find_definition(w, words, condition_id);
-    if (!equal_i || (w[equal_i] & 0xffffu) != SpvOpIEqual ||
-        (w[equal_i] >> 16) < 5)
-        return false;
-    uint32_t launch_z_id = 0;
-    uint32_t equal_a = w[equal_i + 3];
-    uint32_t equal_b = w[equal_i + 4];
-    for (uint32_t side = 0; side < 2; ++side)
-    {
-        uint32_t candidate = side ? equal_b : equal_a;
-        size_t extract_i = rt_spv_find_definition(w, words, candidate);
-        if (!extract_i || (w[extract_i] & 0xffffu) != SpvOpCompositeExtract ||
-            (w[extract_i] >> 16) < 5 || w[extract_i + 4] != 2)
-            continue;
-        uint32_t launch_load_id = w[extract_i + 3];
-        size_t load_i = rt_spv_find_definition(w, words, launch_load_id);
-        if (load_i && (w[load_i] & 0xffffu) == SpvOpLoad &&
-            (w[load_i] >> 16) >= 4 && w[load_i + 3] == launch_id_var)
-        {
-            launch_z_id = candidate;
-            break;
-        }
-    }
-    if (!launch_z_id)
-        return false;
-    uint32_t other_id = equal_a == launch_z_id ? equal_b : equal_a;
-    size_t zero_i = rt_spv_find_definition(w, words, other_id);
-    if (!zero_i || (w[zero_i] & 0xffffu) != SpvOpConstant ||
-        (w[zero_i] >> 16) < 4 || w[zero_i + 1] != uint_type ||
-        w[zero_i + 3] != 0)
-        return false;
-    return true;
-}
-
 static bool
 spirv_patch_stereo_raygen(
     const uint32_t *in,
@@ -13026,13 +12938,6 @@ spirv_patch_stereo_raygen(
         }
         if (trace_ray_fallback && op == SpvOpTraceRayKHR && wc >= 12)
         {
-            if (rt_spv_trace_origin_has_launch_z_offset(in, in_c, i, launch_id_var, uint_type))
-            {
-                sb_push_n(&ob, &in[i], wc);
-                STEREO_LOG("RT_PATCH_TRACE_NATIVE_EYE_OFFSET i=%zu origin=%u", i, in[i + 7]);
-                i += wc;
-                continue;
-            }
             uint32_t trace_origin = in[i + 7];
             uint32_t trace_launch_id = generated_id++;
             uint32_t trace_launch_z = generated_id++;
