@@ -16,7 +16,8 @@ void autoconv_begin_rendering(StereoDevice *sd, VkCommandBuffer cb, VkRenderingI
 void autoconv_end_pass(StereoDevice *sd, VkCommandBuffer cb);
 
 bool autoconv_depth_available(StereoDevice *sd);
-void autoconv_frame(StereoDevice *sd);    /* once per present */
+/* once per present, before the eye images are composed */
+void autoconv_frame(StereoDevice *sd, VkQueue queue, StereoSwapchain *sc);
 void autoconv_destroy(StereoDevice *sd);
 
 VKAPI_ATTR VkResult VKAPI_CALL stereo_BeginCommandBuffer(VkCommandBuffer, const VkCommandBufferBeginInfo *);

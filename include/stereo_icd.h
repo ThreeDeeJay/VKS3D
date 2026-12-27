@@ -202,6 +202,13 @@ typedef enum StereoAutoConvergence {
     STEREO_AUTOCONV_HARD = 2
 } StereoAutoConvergence;
 
+typedef enum StereoDepthEye {
+    STEREO_DEPTH_EYE_BOTH   = 0,
+    STEREO_DEPTH_EYE_LEFT   = 1,
+    STEREO_DEPTH_EYE_RIGHT  = 2,
+    STEREO_DEPTH_EYE_MERGED = 3
+} StereoDepthEye;
+
 typedef struct StereoConfig {
     bool                    enabled;
     float                   separation;
@@ -239,7 +246,10 @@ typedef struct StereoConfig {
     float                   auto_smoothing;     /* soft: easing time constant, seconds */
     float                   step_auto_multiplier;
     char                    hotkey_autoconvergence_cycle[64];
-    int                     depth_eye;          /* 0 both, 1 left, 2 right */
+    int                     depth_eye;          /* StereoDepthEye */
+    bool                    depth_view;         /* runtime: show depth instead of RGB */
+    char                    hotkey_depth_eye_cycle[64];
+    char                    hotkey_depth_view_toggle[64];
     float                   auto_value;         /* runtime: replaces convergence     */
     bool                    auto_valid;         /* runtime                           */
 } StereoConfig;

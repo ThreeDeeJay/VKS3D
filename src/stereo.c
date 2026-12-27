@@ -267,7 +267,12 @@ void stereo_config_init(StereoConfig *cfg)
     {
         char eye[16];
         cfg_str("depth_buffer_eye", "both", eye, sizeof(eye));
-        cfg->depth_eye = !_stricmp(eye, "left") ? 1 : !_stricmp(eye, "right") ? 2 : 0;
+        cfg->depth_eye = !_stricmp(eye, "left")   ? STEREO_DEPTH_EYE_LEFT :
+                         !_stricmp(eye, "right")  ? STEREO_DEPTH_EYE_RIGHT :
+                         !_stricmp(eye, "merged") ? STEREO_DEPTH_EYE_MERGED : STEREO_DEPTH_EYE_BOTH;
+        cfg->depth_view = false;
+        cfg_str("hotkey_depth_eye_cycle", "VK_CONTROL+VK_F9", cfg->hotkey_depth_eye_cycle, sizeof(cfg->hotkey_depth_eye_cycle));
+        cfg_str("hotkey_depth_view_toggle", "VK_CONTROL+VK_F10", cfg->hotkey_depth_view_toggle, sizeof(cfg->hotkey_depth_view_toggle));
     }
     cfg->auto_multiplier      = cfg_float("autoconvergence_multiplier", 0.1f);
     cfg->auto_threshold       = cfg_float("autoconvergence_threshold",  0.10f);

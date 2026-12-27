@@ -1197,6 +1197,8 @@ VkResult gpu_compose_present(StereoDevice *sd, StereoSwapchain *sc,
 #define HOT_INC_CONV  3
 #define HOT_SAVE      4
 #define HOT_CYCLE_AUTO 5
+#define HOT_CYCLE_EYE  6
+#define HOT_DEPTH_VIEW 7
 
 static double hotkey_repeat_rate = 10.0;
 #define HOTKEY_REPEAT_DELAY_MS 250
@@ -1299,16 +1301,18 @@ static bool hotkey_binding_down(const HotkeyBinding *binding)
 
 static uint32_t sample_hotkeys(const StereoConfig *cfg)
 {
-    HotkeyBinding bindings[6] = {
+    HotkeyBinding bindings[8] = {
         hotkey_parse(cfg->hotkey_separation_decrease),
         hotkey_parse(cfg->hotkey_separation_increase),
         hotkey_parse(cfg->hotkey_convergence_decrease),
         hotkey_parse(cfg->hotkey_convergence_increase),
         hotkey_parse(cfg->hotkey_save_settings),
-        hotkey_parse(cfg->hotkey_autoconvergence_cycle)
+        hotkey_parse(cfg->hotkey_autoconvergence_cycle),
+        hotkey_parse(cfg->hotkey_depth_eye_cycle),
+        hotkey_parse(cfg->hotkey_depth_view_toggle)
     };
     uint32_t mask = 0;
-    for (uint32_t i = 0; i < 6; i++)
+    for (uint32_t i = 0; i < 8; i++)
         if (hotkey_binding_down(&bindings[i])) mask |= (1u << i);
     return mask;
 }
@@ -1416,6 +1420,17 @@ void hotkeys_poll(StereoDevice *sd)
         changed = true;
         STEREO_LOG("[Hotkey] Auto-convergence multiplier -> %.5f", cfg->auto_multiplier);
     }
+    if (rise & (1u << HOT_CYCLE_EYE)) {
+        cfg->depth_eye = (cfg->depth_eye + 1) % 4;
+        STEREO_LOG("[Hotkey] depth_buffer_eye -> %d", cfg->depth_eye);
+        hotkey_beep(523 + 130 * cfg->depth_eye, 1);
+    }
+    if (rise & (1u << HOT_DEPTH_VIEW)) {
+        cfg->depth_view = !cfg->depth_view;
+        STEREO_LOG("[Hotkey] Depth view -> %d", (int)cfg->depth_view);
+        hotkey_beep(cfg->depth_view ? 988 : 659,
+                    cfg->depth_view && !autoconv_depth_available(sd) ? 2 : 1);
+    }
     if (rise & (1u << HOT_CYCLE_AUTO)) {
         cfg->auto_mode = (StereoAutoConvergence)(((int)cfg->auto_mode + 1) % 3);
         changed = true;
@@ -1448,6 +1463,10 @@ void hotkeys_poll(StereoDevice *sd)
                       cfg->auto_mode == STEREO_AUTOCONV_HARD ? "hard" :
                       cfg->auto_mode == STEREO_AUTOCONV_SOFT ? "soft" : "off");
         ini_write_float(ini, "VKS3D", "autoconvergence_multiplier", cfg->auto_multiplier);
+        {
+            static const char *const eyes[] = { "both", "left", "right", "merged" };
+            ini_write_str(ini, "VKS3D", "depth_buffer_eye", eyes[cfg->depth_eye & 3]);
+        }
         ini_write_bool(ini, "VKS3D", "mono_ui", cfg->mono_ui);
         ini_write_bool(ini, "VKS3D", "mono_shadow", cfg->mono_shadow);
         ini_write_bool(ini, "VKS3D", "mono_fullscreen_quad", cfg->mono_fullscreen_quad);

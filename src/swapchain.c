@@ -1219,7 +1219,7 @@ stereo_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPresentInfo)
     }
 
     hotkeys_poll(sd);
-    autoconv_frame(sd);
+    autoconv_frame(sd, queue, sc);
 
     VkResult result = VK_SUCCESS;
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; i++) {
