@@ -1655,6 +1655,10 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
                 needs_upgrade = true;
         }
     }
+    if (storage_match &&
+        pCreateInfo->viewType == VK_IMAGE_VIEW_TYPE_2D_ARRAY &&
+        pCreateInfo->subresourceRange.layerCount < 2)
+        needs_upgrade = true;
     for (uint32_t i = 0; i < sd->upgraded_image_count; i++)
     {
         if (sd->upgraded_images[i] == pCreateInfo->image)
