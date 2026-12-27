@@ -15,6 +15,7 @@ void autoconv_begin_rendering(StereoDevice *sd, VkCommandBuffer cb, VkRenderingI
                               VkRenderingAttachmentInfo *depth_storage);
 void autoconv_end_pass(StereoDevice *sd, VkCommandBuffer cb);
 
+bool autoconv_depth_available(StereoDevice *sd);
 void autoconv_frame(StereoDevice *sd);    /* once per present */
 void autoconv_destroy(StereoDevice *sd);
 

@@ -7,10 +7,11 @@
  *     convergence = autoconvergence_multiplier / nearest_closeness
  * (the multiplier is roughly the game's near-plane distance).
  *
- * Flow: after a scene depth pass ends, copy its depth into a host-visible
- * buffer (inside the app's own command buffer) followed by a "complete" marker.
- * At present, scan the buffer, update the UBO, then reset buffer + marker.
- * The result is therefore applied one or two frames after the depth was drawn.
+ * Flow: after the LAST full-resolution scene depth pass of a frame (predicted from
+ * the previous frame), copy its depth into a host-visible buffer (inside the
+ * app's own command buffer) followed by a "complete" marker.  A worker thread
+ * scans the buffer; the result is applied at the next present, i.e. one or two
+ * frames after the depth was drawn.
  *
  * Not covered: multisampled depth, devices without buffer device address.
  */
@@ -19,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <emmintrin.h>
 #include "stereo_icd.h"
 #include "autoconverge.h"
 
@@ -56,7 +58,11 @@ static struct {
     VkBuffer        buf;    VkDeviceMemory mem;    uint8_t *map;    VkDeviceSize cap;
     VkBuffer        old_buf[AC_MAX_OLD]; VkDeviceMemory old_mem[AC_MAX_OLD]; uint32_t old_n;
 
-    uint32_t        w, h, layers, sw, sh;
+    uint32_t        w, h, layers;
+    uint32_t        seen_w, seen_h;            /* swapchain size a scene depth was seen at */
+    uint32_t        pass_count, expected_pass; /* qualifying passes: this / last frame     */
+    uint32_t        result_seq, generation;
+    float           target;
     VkFormat        format;
     bool            reversed;
     uint32_t        idle_frames;
@@ -64,16 +70,43 @@ static struct {
     float           current;        /* closeness currently applied (before multiplier) */
     bool            has_current, moving;
     int             last_mode;
-    float           sig[AC_SIG_ROWS * AC_SIG_COLS];
-    bool            has_sig;
     LARGE_INTEGER   last_time;
     float           written;
     bool            warned;
 } g_ac;
 
+typedef struct {
+    const uint8_t *map;          /* NULL = nothing to do */
+    size_t         cap;
+    uint32_t       w, h, layers, eye_mask, generation;
+    VkFormat       format;
+    bool           reversed, hard;
+} AcJob;
+
+static struct {
+    HANDLE           thread, wake, stop;
+    CRITICAL_SECTION cs;
+    bool             busy_init;
+    AcJob            job;
+    float            best;       /* result: nearest closeness, <= 0 = none */
+    bool             cut;
+    uint32_t         seq, generation;
+} g_wk;
+
+static void ac_worker_stop(void)
+{
+    if (!g_wk.thread) return;
+    SetEvent(g_wk.stop);
+    WaitForSingleObject(g_wk.thread, INFINITE);
+    CloseHandle(g_wk.thread); CloseHandle(g_wk.wake); CloseHandle(g_wk.stop);
+    DeleteCriticalSection(&g_wk.cs);
+    memset(&g_wk, 0, sizeof(g_wk));
+}
+
 static void ac_reset_device(StereoDevice *sd)
 {
     if (g_ac.dev == sd->real_device) return;
+    ac_worker_stop();
     memset(&g_ac, 0, sizeof(g_ac));
     g_ac.dev = sd->real_device;
 }
@@ -212,19 +245,35 @@ static bool ac_swapchain_size(StereoDevice *sd, uint32_t *w, uint32_t *h)
     return false;
 }
 
-/* Scene depth: single-sampled, at least half swapchain size, same aspect. */
+/* Scene depth: single-sampled and exactly the swapchain (window) resolution. */
 static bool ac_qualifies(StereoDevice *sd, const AcImage *img)
 {
     uint32_t sw, sh;
     if (!img || img->samples != VK_SAMPLE_COUNT_1_BIT || img->layers > 2) return false;
     if (!ac_swapchain_size(sd, &sw, &sh)) return false;
-    if (img->w < sw / 2 || img->h < sh / 2) return false;
-    float ratio = ((float)img->w * (float)sh) / ((float)img->h * (float)sw);
-    if (ratio < 0.95f || ratio > 1.05f) return false;
+    if (img->w != sw || img->h != sh) return false;
     if (ac_texel(img->format) == 2 && (img->w & 1)) return false;
-    if (sw != g_ac.sw || sh != g_ac.sh) { g_ac.sw = sw; g_ac.sh = sh; g_ac.w = g_ac.h = 0; }
-    /* ignore anything smaller than the main scene depth */
-    return (uint64_t)img->w * img->h >= (uint64_t)g_ac.w * g_ac.h;
+    g_ac.seen_w = sw; g_ac.seen_h = sh;
+    return true;
+}
+
+/* Is there a usable depth buffer right now? (also valid while mode is off) */
+bool autoconv_depth_available(StereoDevice *sd)
+{
+    uint32_t sw, sh;
+    stereo_mutex_lock(&sd->lock);
+    bool ok = g_ac.dev == sd->real_device && sd->stereo.dyn_addr &&
+              ac_swapchain_size(sd, &sw, &sh) && g_ac.seen_w == sw && g_ac.seen_h == sh;
+    stereo_mutex_unlock(&sd->lock);
+    return ok;
+}
+
+/* While off, passes only need inspecting until a depth buffer has been seen. */
+static bool ac_idle(StereoDevice *sd)
+{
+    uint32_t sw, sh;
+    return sd->stereo.auto_mode == STEREO_AUTOCONV_OFF &&
+           ac_swapchain_size(sd, &sw, &sh) && g_ac.seen_w == sw && g_ac.seen_h == sh;
 }
 
 static void ac_pass_begins(StereoDevice *sd, AcCb *c, VkImageView view, VkImageLayout layout,
@@ -246,6 +295,10 @@ static void ac_pass_begins(StereoDevice *sd, AcCb *c, VkImageView view, VkImageL
         }
     }
     if (c->locked || (c->scene_image && c->scene_image != img->image)) return;
+    g_ac.pass_count++;
+    if (sd->stereo.auto_mode == STEREO_AUTOCONV_OFF) return;
+    /* copy once: after the final pass (unknown on the first frame -> every pass) */
+    if (g_ac.expected_pass && g_ac.pass_count != g_ac.expected_pass) return;
     c->pending = true;
     c->image = img->image;
     c->layout = layout;
@@ -254,7 +307,7 @@ static void ac_pass_begins(StereoDevice *sd, AcCb *c, VkImageView view, VkImageL
 
 void autoconv_begin_pass(StereoDevice *sd, VkCommandBuffer cb, const VkRenderPassBeginInfo *bi)
 {
-    if (!sd || sd->stereo.auto_mode == STEREO_AUTOCONV_OFF) return;
+    if (!sd || ac_idle(sd)) return;
     stereo_mutex_lock(&sd->lock);
     ac_reset_device(sd);
     AcCb *c = ac_cb(cb);
@@ -287,7 +340,7 @@ void autoconv_begin_rendering(StereoDevice *sd, VkCommandBuffer cb, VkRenderingI
     if (depth_storage->storeOp != VK_ATTACHMENT_STORE_OP_STORE)
         depth_storage->storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     ri->pDepthAttachment = depth_storage;
-    if (sd->stereo.auto_mode == STEREO_AUTOCONV_OFF) return;
+    if (ac_idle(sd)) return;
     stereo_mutex_lock(&sd->lock);
     ac_reset_device(sd);
     AcCb *c = ac_cb(cb);
@@ -342,7 +395,7 @@ static bool ac_ensure_buffer(StereoDevice *sd, VkDeviceSize need)
         if (mem) sd->real.FreeMemory(sd->real_device, mem, NULL);
         return false;
     }
-    memset(map, 0xFF, (size_t)need);                 /* 0xFF = "not written" */
+    memset(map, 0xFF, (size_t)need);                 /* 0xFF = "no depth"    */
     memset((uint8_t *)map + need - 4, 0, 4);         /* completion marker     */
     g_ac.buf = buf; g_ac.mem = mem; g_ac.map = map; g_ac.cap = need;
     return true;
@@ -361,6 +414,15 @@ static void ac_add_region(VkBufferImageCopy *r, uint32_t *n, const AcImage *img,
         .imageExtent = { w, h, 1 },
     };
     r[(*n)++] = c;
+}
+
+/* depth_buffer_eye -> layers to read.  Layer 0 is the left view unless flipped. */
+static uint32_t ac_eye_mask(StereoDevice *sd, uint32_t layers)
+{
+    if (layers < 2) return 1u;
+    int eye = sd->stereo.depth_eye;          /* 0 both, 1 left, 2 right */
+    if (!eye) return 3u;
+    return 1u << ((eye == 2) != sd->stereo.flip_eyes);
 }
 
 static void ac_record_copy(StereoDevice *sd, AcCb *c)
@@ -394,7 +456,10 @@ static void ac_record_copy(StereoDevice *sd, AcCb *c)
 
     VkBufferImageCopy r[2 * (4 + AC_SIG_ROWS)];
     uint32_t n = 0;
+    uint32_t mask = ac_eye_mask(sd, eyes);
+    uint32_t first = (mask & 1u) ? 0u : 1u;
     for (uint32_t e = 0; e < eyes; e++) {
+        if (!(mask & (1u << e))) continue;
         uint32_t layer = c->base_layer + e;
         if (sd->stereo.auto_mode == STEREO_AUTOCONV_HARD) {
             ac_add_region(r, &n, img, layer, e, 0, 0, img->w, img->h);
@@ -404,7 +469,7 @@ static void ac_record_copy(StereoDevice *sd, AcCb *c)
             /* 2 px wide columns keep D16 buffer offsets 4-byte aligned */
             ac_add_region(r, &n, img, layer, e, 0, 0, 2, img->h);
             ac_add_region(r, &n, img, layer, e, (img->w - 2) & ~1u, 0, 2, img->h);
-            if (e == 0) /* interior rows: camera-cut detection */
+            if (e == first) /* interior rows: camera-cut detection */
                 for (uint32_t k = 0; k < AC_SIG_ROWS; k++)
                     ac_add_region(r, &n, img, layer, e, 0, (k + 1) * img->h / (AC_SIG_ROWS + 1), img->w, 1);
         }
@@ -449,56 +514,133 @@ void autoconv_end_pass(StereoDevice *sd, VkCommandBuffer cb)
     stereo_mutex_unlock(&sd->lock);
 }
 
-/* ── Analysis ────────────────────────────────────────────────────────────── */
+/* ── Analysis (worker thread) ────────────────────────────────────────────── */
 /* Closeness (proportional to 1/w) of one texel; -1 = sky / unwritten / UI. */
-static inline float ac_closeness(const uint8_t *p)
+static inline float ac_closeness(const AcJob *j, const uint8_t *p)
 {
     float d;
-    if (g_ac.format == VK_FORMAT_D16_UNORM || g_ac.format == VK_FORMAT_D16_UNORM_S8_UINT) {
+    if (ac_texel(j->format) == 2) {
         uint16_t v; memcpy(&v, p, 2); d = (float)v / 65535.0f;
-    } else if (g_ac.format == VK_FORMAT_X8_D24_UNORM_PACK32 || g_ac.format == VK_FORMAT_D24_UNORM_S8_UINT) {
+    } else if (j->format == VK_FORMAT_X8_D24_UNORM_PACK32 || j->format == VK_FORMAT_D24_UNORM_S8_UINT) {
         uint32_t v; memcpy(&v, p, 4); d = (float)(v & 0xFFFFFFu) / 16777215.0f;
     } else {
         memcpy(&d, p, 4);
     }
-    float c = g_ac.reversed ? d : 1.0f - d;
+    float c = j->reversed ? d : 1.0f - d;
     return (c > 1.0e-7f && c < 0.999999f) ? c : -1.0f; /* NaN fails both */
 }
 
-static float ac_scan(uint32_t eye, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, float best)
+/* Max closeness over a contiguous run of texels, 4 at a time for 32-bit formats. */
+static float ac_scan_run(const AcJob *j, const uint8_t *p, size_t n, float best)
 {
-    uint32_t texel = ac_texel(g_ac.format);
-    for (uint32_t y = y0; y < y0 + h; y++) {
-        const uint8_t *p = g_ac.map + ((size_t)eye * g_ac.w * g_ac.h + (size_t)y * g_ac.w + x0) * texel;
-        for (uint32_t x = 0; x < w; x++, p += texel) {
-            float c = ac_closeness(p);
-            if (c > best) best = c;
+    uint32_t texel = ac_texel(j->format);
+    size_t i = 0;
+    if (texel == 4) {
+        bool d24 = j->format == VK_FORMAT_X8_D24_UNORM_PACK32 || j->format == VK_FORMAT_D24_UNORM_S8_UINT;
+        const __m128  lo = _mm_set1_ps(1.0e-7f), hi = _mm_set1_ps(0.999999f);
+        const __m128  one = _mm_set1_ps(1.0f), scale = _mm_set1_ps(1.0f / 16777215.0f);
+        const __m128i m24 = _mm_set1_epi32(0xFFFFFF);
+        __m128 acc = _mm_set1_ps(best);
+        for (; i + 4 <= n; i += 4) {
+            __m128i raw = _mm_loadu_si128((const __m128i *)(p + i * 4));
+            __m128 d = d24 ? _mm_mul_ps(_mm_cvtepi32_ps(_mm_and_si128(raw, m24)), scale)
+                           : _mm_castsi128_ps(raw);
+            __m128 c = j->reversed ? d : _mm_sub_ps(one, d);
+            __m128 ok = _mm_and_ps(_mm_cmpgt_ps(c, lo), _mm_cmplt_ps(c, hi));
+            acc = _mm_max_ps(acc, _mm_and_ps(c, ok));
+        }
+        float t[4];
+        _mm_storeu_ps(t, acc);
+        for (int k = 0; k < 4; k++) if (t[k] > best) best = t[k];
+    }
+    for (; i < n; i++) {
+        float c = ac_closeness(j, p + i * texel);
+        if (c > best) best = c;
+    }
+    return best;
+}
+
+static float ac_scan(const AcJob *j)
+{
+    uint32_t texel = ac_texel(j->format), w = j->w, h = j->h;
+    float best = -1.0f;
+    for (uint32_t e = 0; e < j->layers; e++) {
+        if (!(j->eye_mask & (1u << e))) continue;
+        const uint8_t *base = j->map + (size_t)e * w * h * texel;
+        if (j->hard) {
+            best = ac_scan_run(j, base, (size_t)w * h, best);
+        } else {
+            best = ac_scan_run(j, base, w, best);
+            best = ac_scan_run(j, base + (size_t)(h - 1) * w * texel, w, best);
+            for (uint32_t y = 0; y < h; y++) {
+                const uint8_t *row = base + (size_t)y * w * texel;
+                best = ac_scan_run(j, row, 1, best);
+                best = ac_scan_run(j, row + (size_t)(w - 1) * texel, 1, best);
+            }
         }
     }
     return best;
 }
 
 /* True when most sampled interior texels changed depth at once. */
-static bool ac_camera_cut(void)
+static bool ac_camera_cut(const AcJob *j, float *prev, bool *has_prev)
 {
-    uint32_t texel = ac_texel(g_ac.format), valid = 0, changed = 0;
-    float sig[AC_SIG_ROWS * AC_SIG_COLS];
+    uint32_t texel = ac_texel(j->format), valid = 0, changed = 0;
+    size_t eye_off = (j->eye_mask & 1u) ? 0 : (size_t)j->w * j->h * texel;
     for (uint32_t k = 0; k < AC_SIG_ROWS; k++) {
-        uint32_t y = (k + 1) * g_ac.h / (AC_SIG_ROWS + 1);
+        uint32_t y = (k + 1) * j->h / (AC_SIG_ROWS + 1);
         for (uint32_t i = 0; i < AC_SIG_COLS; i++) {
-            uint32_t x = (2 * i + 1) * g_ac.w / (2 * AC_SIG_COLS);
-            float c = ac_closeness(g_ac.map + ((size_t)y * g_ac.w + x) * texel);
-            uint32_t s = k * AC_SIG_COLS + i;
-            sig[s] = c;
-            if (!g_ac.has_sig || (c < 0.0f && g_ac.sig[s] < 0.0f)) continue;
+            uint32_t x = (2 * i + 1) * j->w / (2 * AC_SIG_COLS);
+            float c = ac_closeness(j, j->map + eye_off + ((size_t)y * j->w + x) * texel);
+            float old = prev[k * AC_SIG_COLS + i];
+            prev[k * AC_SIG_COLS + i] = c;
+            if (!*has_prev || (c < 0.0f && old < 0.0f)) continue;
             valid++;
-            float a = c < 0.0f ? 0.0f : c, b = g_ac.sig[s] < 0.0f ? 0.0f : g_ac.sig[s];
+            float a = c < 0.0f ? 0.0f : c, b = old < 0.0f ? 0.0f : old;
             if (fabsf(a - b) > 0.25f * fmaxf(a, b)) changed++;
         }
     }
-    memcpy(g_ac.sig, sig, sizeof(sig));
-    g_ac.has_sig = true;
+    *has_prev = true;
     return valid >= AC_SIG_ROWS * AC_SIG_COLS / 4 && changed * 10 > valid * 6;
+}
+
+static DWORD WINAPI ac_worker(LPVOID unused)
+{
+    (void)unused;
+    float sig[AC_SIG_ROWS * AC_SIG_COLS] = {0};
+    bool has_sig = false;
+    uint32_t generation = 0;
+    HANDLE ev[2] = { g_wk.stop, g_wk.wake };
+    for (;;) {
+        if (WaitForMultipleObjects(2, ev, FALSE, 1) == WAIT_OBJECT_0) break;
+        EnterCriticalSection(&g_wk.cs);
+        AcJob j = g_wk.job;
+        LeaveCriticalSection(&g_wk.cs);
+        if (!j.map) continue;
+        volatile LONG *marker = (volatile LONG *)(j.map + j.cap - 4);
+        /* clear before scanning, so a copy landing meanwhile is not lost */
+        if (InterlockedExchange(marker, 0) != 1) continue;
+        if (j.generation != generation) { generation = j.generation; has_sig = false; }
+        float best = ac_scan(&j);
+        bool cut = !j.hard && ac_camera_cut(&j, sig, &has_sig);
+        EnterCriticalSection(&g_wk.cs);
+        g_wk.best = best; g_wk.cut = cut; g_wk.generation = j.generation; g_wk.seq++;
+        LeaveCriticalSection(&g_wk.cs);
+    }
+    return 0;
+}
+
+static bool ac_worker_start(void)
+{
+    if (g_wk.thread) return true;
+    InitializeCriticalSection(&g_wk.cs);
+    g_wk.wake = CreateEventA(NULL, FALSE, FALSE, NULL);
+    g_wk.stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    g_wk.thread = CreateThread(NULL, 0, ac_worker, NULL, 0, NULL);
+    if (g_wk.thread) return true;
+    CloseHandle(g_wk.wake); CloseHandle(g_wk.stop);
+    DeleteCriticalSection(&g_wk.cs);
+    return false;
 }
 
 static void ac_apply(StereoDevice *sd)
@@ -527,11 +669,20 @@ void autoconv_frame(StereoDevice *sd)
         ? (float)((double)(now.QuadPart - g_ac.last_time.QuadPart) / (double)freq.QuadPart) : 0.016f;
     g_ac.last_time = now;
 
+    g_ac.expected_pass = g_ac.pass_count;
+    g_ac.pass_count = 0;
+
     if ((int)cfg->auto_mode != g_ac.last_mode) {
         g_ac.last_mode = (int)cfg->auto_mode;
-        g_ac.has_current = g_ac.moving = g_ac.has_sig = false;
+        g_ac.has_current = g_ac.moving = false;
+        g_ac.generation++;                 /* discard results of the old mode */
     }
     if (cfg->auto_mode == STEREO_AUTOCONV_OFF) {
+        if (g_wk.thread) {
+            EnterCriticalSection(&g_wk.cs);
+            g_wk.job.map = NULL;
+            LeaveCriticalSection(&g_wk.cs);
+        }
         if (cfg->auto_valid) { cfg->auto_valid = false; stereo_write_ubo(sd); }
         goto done;
     }
@@ -540,48 +691,41 @@ void autoconv_frame(StereoDevice *sd)
         g_ac.warned = true;
         goto done;
     }
+    if (!g_ac.map || !g_ac.w || !ac_worker_start()) goto done;
 
-    uint32_t marker = 0;
-    if (g_ac.map) memcpy(&marker, g_ac.map + g_ac.cap - 4, 4);
-    if (marker != 1u || !g_ac.w) {
-        /* no depth for a while: forget the main size (resolution scale change) */
-        if (++g_ac.idle_frames > 120) { g_ac.w = g_ac.h = 0; g_ac.idle_frames = 0; }
-    } else {
-        g_ac.idle_frames = 0;
-        uint32_t w = g_ac.w, h = g_ac.h;
-        float best = -1.0f;
-        bool cut = false;
-        for (uint32_t e = 0; e < g_ac.layers; e++) {
-            if (cfg->auto_mode == STEREO_AUTOCONV_HARD) {
-                best = ac_scan(e, 0, 0, w, h, best);
-            } else {
-                best = ac_scan(e, 0, 0, w, 1, best);
-                best = ac_scan(e, 0, h - 1, w, 1, best);
-                best = ac_scan(e, 0, 0, 1, h, best);
-                best = ac_scan(e, w - 1, 0, 1, h, best);
-            }
-        }
-        if (cfg->auto_mode == STEREO_AUTOCONV_SOFT) cut = ac_camera_cut();
+    AcJob job = {
+        .map = g_ac.map, .cap = (size_t)g_ac.cap,
+        .w = g_ac.w, .h = g_ac.h, .layers = g_ac.layers,
+        .eye_mask = ac_eye_mask(sd, g_ac.layers), .generation = g_ac.generation,
+        .format = g_ac.format, .reversed = g_ac.reversed,
+        .hard = cfg->auto_mode == STEREO_AUTOCONV_HARD,
+    };
+    EnterCriticalSection(&g_wk.cs);
+    g_wk.job = job;
+    float best = g_wk.best;
+    bool cut = g_wk.cut;
+    bool fresh = g_wk.seq != g_ac.result_seq && g_wk.generation == g_ac.generation;
+    g_ac.result_seq = g_wk.seq;
+    LeaveCriticalSection(&g_wk.cs);
+    SetEvent(g_wk.wake);
 
-        if (best > 0.0f) {
-            if (cfg->auto_mode == STEREO_AUTOCONV_HARD || cut || !g_ac.has_current) {
-                g_ac.current = best;
-                g_ac.moving = false;
-            } else {
-                /* hysteresis: start moving past the threshold, ease until close */
-                float diff = fabsf(best - g_ac.current) / fmaxf(g_ac.current, 1.0e-7f);
-                if (diff > cfg->auto_threshold) g_ac.moving = true;
-                if (g_ac.moving) {
-                    float alpha = cfg->auto_smoothing > 0.0f
-                        ? 1.0f - expf(-dt / cfg->auto_smoothing) : 1.0f;
-                    g_ac.current += (best - g_ac.current) * alpha;
-                    if (diff < 0.01f) g_ac.moving = false;
-                }
-            }
-            g_ac.has_current = true;
+    if (fresh && best > 0.0f) {
+        if (job.hard || cut || !g_ac.has_current) {
+            g_ac.current = best;
+            g_ac.moving = false;
         }
-        memset(g_ac.map, 0xFF, (size_t)g_ac.cap - 4);
-        memset(g_ac.map + g_ac.cap - 4, 0, 4);
+        g_ac.target = best;
+        g_ac.has_current = true;
+    }
+    if (g_ac.has_current && !job.hard) {
+        /* hysteresis: start moving past the threshold, ease until close */
+        float diff = fabsf(g_ac.target - g_ac.current) / fmaxf(g_ac.current, 1.0e-7f);
+        if (diff > cfg->auto_threshold) g_ac.moving = true;
+        if (g_ac.moving) {
+            float alpha = cfg->auto_smoothing > 0.0f ? 1.0f - expf(-dt / cfg->auto_smoothing) : 1.0f;
+            g_ac.current += (g_ac.target - g_ac.current) * alpha;
+            if (diff < 0.01f) g_ac.moving = false;
+        }
     }
     if (g_ac.has_current) ac_apply(sd);
 done:
@@ -591,6 +735,7 @@ done:
 void autoconv_destroy(StereoDevice *sd)
 {
     if (!sd || g_ac.dev != sd->real_device) return;
+    ac_worker_stop();          /* before the mapped memory goes away */
     if (g_ac.buf) {
         sd->real.DestroyBuffer(sd->real_device, g_ac.buf, NULL);
         sd->real.FreeMemory(sd->real_device, g_ac.mem, NULL);

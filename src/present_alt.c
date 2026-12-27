@@ -26,6 +26,9 @@
 #include <math.h>
 #include "stereo_icd.h"
 #include "present_alt.h"
+#include "autoconverge.h"
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
 #include "ini.h"
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1310,6 +1313,27 @@ static uint32_t sample_hotkeys(const StereoConfig *cfg)
     return mask;
 }
 
+/* Beep() has no volume control: play a generated tone at 1/4 amplitude. */
+static void hotkey_beep(int freq, int count)
+{
+    enum { RATE = 22050, TONE = RATE * 80 / 1000, GAP = RATE * 70 / 1000, RAMP = 66,
+           MAX = 2 * TONE + GAP };
+    static struct { uint8_t hdr[44]; int16_t pcm[MAX]; } wav;
+    PlaySoundA(NULL, NULL, 0);                 /* stop before rewriting the buffer */
+    uint32_t n = count > 1 ? MAX : TONE, bytes = n * 2;
+    uint32_t u[] = { 36 + bytes, 16, 0x00010001u, RATE, RATE * 2, 0x00100002u, bytes };
+    memcpy(wav.hdr, "RIFF", 4);      memcpy(wav.hdr + 4, &u[0], 4);
+    memcpy(wav.hdr + 8, "WAVEfmt ", 8);
+    memcpy(wav.hdr + 16, &u[1], 20); /* fmt size, PCM mono, rate, byte rate, align/bits */
+    memcpy(wav.hdr + 36, "data", 4); memcpy(wav.hdr + 40, &u[6], 4);
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t t = i >= TONE + GAP ? i - TONE - GAP : i;
+        float env = t >= TONE ? 0.0f : (float)(t < RAMP ? t : TONE - t < RAMP ? TONE - t : RAMP) / RAMP;
+        wav.pcm[i] = (int16_t)(env * 0.25f * 32767.0f * sinf(6.2831853f * (float)freq * (float)t / RATE));
+    }
+    PlaySoundA((LPCSTR)&wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
 void hotkeys_poll(StereoDevice *sd)
 {
     static ULONGLONG repeat_start[4] = {0, 0, 0, 0};
@@ -1396,7 +1420,9 @@ void hotkeys_poll(StereoDevice *sd)
         cfg->auto_mode = (StereoAutoConvergence)(((int)cfg->auto_mode + 1) % 3);
         changed = true;
         STEREO_LOG("[Hotkey] Auto-convergence -> %d", (int)cfg->auto_mode);
-        Beep(440 + 220 * (int)cfg->auto_mode, 80);
+        /* second beep = soft/hard selected but no usable depth buffer */
+        hotkey_beep(440 + 220 * (int)cfg->auto_mode,
+                    cfg->auto_mode != STEREO_AUTOCONV_OFF && !autoconv_depth_available(sd) ? 2 : 1);
     }
     if (steps[HOT_DEC_CONV] || steps[HOT_INC_CONV]) {
         float exponent = step_multiplier *
@@ -1429,6 +1455,6 @@ void hotkeys_poll(StereoDevice *sd)
         ini_write_bool(ini, "VKS3D", "sky_extend", cfg->sky_extend);
         STEREO_LOG("[Hotkey] Saved sep=%.4f conv=%.4f → %s",
                    cfg->separation, cfg->convergence, ini);
-        Beep(880, 80);
+        hotkey_beep(880, 1);
     }
 }

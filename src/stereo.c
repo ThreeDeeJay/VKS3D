@@ -264,6 +264,11 @@ void stereo_config_init(StereoConfig *cfg)
         cfg->auto_mode = !_stricmp(ac, "hard") ? STEREO_AUTOCONV_HARD :
                          !_stricmp(ac, "soft") ? STEREO_AUTOCONV_SOFT : STEREO_AUTOCONV_OFF;
     }
+    {
+        char eye[16];
+        cfg_str("depth_buffer_eye", "both", eye, sizeof(eye));
+        cfg->depth_eye = !_stricmp(eye, "left") ? 1 : !_stricmp(eye, "right") ? 2 : 0;
+    }
     cfg->auto_multiplier      = cfg_float("autoconvergence_multiplier", 0.1f);
     cfg->auto_threshold       = cfg_float("autoconvergence_threshold",  0.10f);
     cfg->auto_smoothing       = cfg_float("autoconvergence_smoothing",  0.5f);

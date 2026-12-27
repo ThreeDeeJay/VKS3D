@@ -239,6 +239,7 @@ typedef struct StereoConfig {
     float                   auto_smoothing;     /* soft: easing time constant, seconds */
     float                   step_auto_multiplier;
     char                    hotkey_autoconvergence_cycle[64];
+    int                     depth_eye;          /* 0 both, 1 left, 2 right */
     float                   auto_value;         /* runtime: replaces convergence     */
     bool                    auto_valid;         /* runtime                           */
 } StereoConfig;

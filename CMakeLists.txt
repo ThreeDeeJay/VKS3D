@@ -178,6 +178,7 @@ if(WIN32)
     )
     target_link_libraries(${TARGET_NAME} PRIVATE
         advapi32    # RegOpenKeyEx, RegEnumValue
+        winmm       # PlaySound (hotkey beeps)
     )
     target_link_libraries(${TARGET_NAME} PRIVATE 
         ${CMAKE_SOURCE_DIR}/third_party/NV3D-Lib/NV3DLib/lib/NV3DLib.lib
