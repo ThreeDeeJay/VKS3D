@@ -4010,7 +4010,7 @@ bool spirv_patch_stereo_vertex(
     BodyCtx bc =
     {
         .m                   = &m,
-        .have_view           = have_view && !is_gs,
+        .have_view           = have_view,
         .has_projection_path = false,
         .has_view_path       = false,
         .uv4                 = uv4,
