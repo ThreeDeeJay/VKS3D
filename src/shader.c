@@ -1213,29 +1213,6 @@ stereo_device_from_command_buffer(
     return NULL;
 }
 
-static void
-remember_active_view_mask(StereoDevice *sd,VkCommandBuffer cb,uint32_t view_mask)
-{
-    for (uint32_t i = 0; i < sd->cb_track_count; i++)
-    {
-        if (sd->cb_track[i].cb == cb)
-        {
-            sd->cb_track[i].active_view_mask = view_mask;
-            return;
-        }
-    }
-    if (sd->cb_track_count >= MAX_CB_TRACK)
-        return;
-    CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
-    uint32_t idx = sd->cb_track_count++;
-    sd->cb_track[idx].cb = cb;
-    sd->cb_track[idx].pipeline = VK_NULL_HANDLE;
-    sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
-    sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
-    sd->cb_track[idx].subpass = 0;
-    sd->cb_track[idx].active_view_mask = view_mask;
-}
-
 void
 remember_bound_pipeline(
     StereoDevice *sd,
@@ -1259,7 +1236,6 @@ remember_bound_pipeline(
         sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
         sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
         sd->cb_track[idx].subpass = 0;
-        sd->cb_track[idx].active_view_mask = 0;
 }
 
 void
@@ -15929,9 +15905,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     pCI[p].pVertexInputState ?
                     pCI[p].pVertexInputState->vertexBindingDescriptionCount : 0;
                 info->vs_hash = 0;
-                info->gs_module = VK_NULL_HANDLE;
-                info->patched_gs = VK_FALSE;
-                info->gs_hash = 0;
                 info->depth_test_enable = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthTestEnable : VK_FALSE;
                 info->depth_write_enable = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthWriteEnable : VK_FALSE;
                 info->depth_compare_op = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthCompareOp : VK_COMPARE_OP_ALWAYS;
@@ -15965,10 +15938,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     if (st->stage == VK_SHADER_STAGE_GEOMETRY_BIT)
                     {
                         info->gs_module = st->module;
-                        info->patched_gs = (tmp_mod[p] != VK_NULL_HANDLE && st->module == tmp_mod[p]);
-                        StereoShaderCache gs_hash_tmp;
-                        StereoShaderCache *gs_cache = stereo_stage_spv(sd, &pCI[p].pStages[s], &gs_hash_tmp);
-                        info->gs_hash = gs_cache ? hash_spv(gs_cache->spv, gs_cache->words) : 0;
                     }
                     if (st->stage == VK_SHADER_STAGE_MESH_BIT_EXT)
                     {
