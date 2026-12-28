@@ -2179,17 +2179,14 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
     {
         uint32_t pw = (*nid)++;
         clip_w_id = pw;
-        uint32_t convmag = (*nid)++;
         uint32_t tmp = (*nid)++;
         STEREO_LOG(
             "PROJ_PIVOT_IDS "
             "pw=%u "
-            "convmag=%u "
             "tmp=%u "
             "px=%u "
             "nx=%u",
             pw,
-            convmag,
             tmp,
             px,
             nx);
@@ -2207,19 +2204,9 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             uint32_t w[] = {
                 op_(SpvOpFMul, 5),
                 m->ft,
-                convmag,
-                pw,
-                cc_
-            };
-            sb_push_n(out, w, 5);
-        }
-        {
-            uint32_t w[] = {
-                op_(SpvOpFMul, 5),
-                m->ft,
                 tmp,
                 sel,
-                convmag
+                pw
             };
             sb_push_n(out, w, 5);
         }
@@ -2227,18 +2214,8 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             uint32_t w[] = {
                 op_(SpvOpFAdd, 5),
                 m->ft,
-                nx,
-                px,
-                sel
-            };
-            sb_push_n(out, w, 5);
-        }
-        {
-            uint32_t w[] = {
-                op_(SpvOpFSub, 5),
-                m->ft,
                 nx2,
-                nx,
+                px,
                 tmp
             };
             sb_push_n(out, w, 5);
