@@ -175,7 +175,8 @@ stereo_GetPhysicalDeviceSparseImageFormatProperties(
 static bool stereo_hidden_dev_ext(const char *n)
 {
     return !strcmp(n, "VK_NV_low_latency2") ||
-           !strcmp(n, "VK_EXT_swapchain_maintenance1");
+           !strcmp(n, "VK_EXT_swapchain_maintenance1") ||
+           !strcmp(n, "VK_EXT_graphics_pipeline_library");
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
