@@ -196,6 +196,9 @@ jobs:
           name: ${{env.Title}}-Win64-Release
           path: Artifacts/Win64/
 
+      - name: Set up Pandoc
+        uses: r-lib/actions/setup-pandoc@v2
+
       - name: Deploy
         run: |
           mkdir "Release"
