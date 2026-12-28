@@ -198,6 +198,8 @@ jobs:
 
       - name: Set up Pandoc
         uses: r-lib/actions/setup-pandoc@v2
+        with:
+          pandoc-version: '3.8.3'
 
       - name: Deploy
         run: |
