@@ -1374,17 +1374,39 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
+    bool eligible = dr_stereo_eligible(sd, pRenderingInfo);
     if (sd->stereo.multiview &&
         sd->stereo.enabled &&        
         !sd->stereo.shader_objects_mono &&
         modified.viewMask == 0 &&
-        dr_stereo_eligible(sd, pRenderingInfo))
+        eligible)
     {
         modified.viewMask = 0x3;
         //STEREO_LOG(
         //    "BEGIN_RENDERING_UPGRADE viewMask 0x0->0x3 layerCount=%u colors=%u",
         //    modified.layerCount,
         //    modified.colorAttachmentCount);
+    }
+    STEREO_LOG("BEGIN_RENDERING_STATE in=0x%x out=0x%x layers=%u colors=%u eligible=%u upgraded_views=%u depth=%p depth_upgraded=%u stencil=%p stencil_upgraded=%u",
+        pRenderingInfo->viewMask,
+        modified.viewMask,
+        pRenderingInfo->layerCount,
+        pRenderingInfo->colorAttachmentCount,
+        (unsigned)eligible,
+        sd->upgraded_view_count,
+        pRenderingInfo->pDepthAttachment ? (void *)(uintptr_t)pRenderingInfo->pDepthAttachment->imageView : NULL,
+        (unsigned)(pRenderingInfo->pDepthAttachment && dr_view_upgraded(sd,pRenderingInfo->pDepthAttachment->imageView)),
+        pRenderingInfo->pStencilAttachment ? (void *)(uintptr_t)pRenderingInfo->pStencilAttachment->imageView : NULL,
+        (unsigned)(pRenderingInfo->pStencilAttachment && dr_view_upgraded(sd,pRenderingInfo->pStencilAttachment->imageView)));
+    for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount && pRenderingInfo->pColorAttachments; i++)
+    {
+        const VkRenderingAttachmentInfo *a = &pRenderingInfo->pColorAttachments[i];
+        STEREO_LOG("BEGIN_RENDERING_COLOR index=%u view=%p upgraded=%u resolve=%p resolve_upgraded=%u",
+            i,
+            (void *)(uintptr_t)a->imageView,
+            (unsigned)dr_view_upgraded(sd,a->imageView),
+            (void *)(uintptr_t)a->resolveImageView,
+            (unsigned)dr_view_upgraded(sd,a->resolveImageView));
     }
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
