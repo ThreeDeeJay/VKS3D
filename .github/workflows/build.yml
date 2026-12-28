@@ -211,6 +211,9 @@ jobs:
           mv "LICENSE" "Release/VKS3D/Documentation/VKS3D_License_GPL-3.0.txt"
           mv "README.md" "Release/VKS3D/Documentation/VKS3D_ReadMe.txt"
           gh api repos/${{github.repository}}/releases/tags/stable --jq .body > "Release/VKS3D/Documentation/VKS3D_ReadMe.txt" || true
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSE"                  -o "Release/VKS3D/Documentation/SPIRV-Headers_License.txt"
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSES/CC-BY-4.0.txt"   -o "Release/VKS3D/Documentation/SPIRV-Headers_License_CC-BY-4.0.txt"
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSES/MIT.txt"         -o "Release/VKS3D/Documentation/SPIRV-Headers_License_MIT.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/oneup03/NV3D-Lib/refs/heads/main/LICENSE"                            -o "Release/VKS3D/Documentation/NV3D-Lib_License_LGPL-2.1.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/refs/heads/main/LICENSES/Apache-2.0.txt" -o "Release/VKS3D/Documentation/Vulkan-Headers_License_Apache-2.0.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/refs/heads/main/LICENSES/MIT.txt"        -o "Release/VKS3D/Documentation/Vulkan-Headers_License_MIT.txt"
