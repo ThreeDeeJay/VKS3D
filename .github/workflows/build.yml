@@ -238,8 +238,8 @@ jobs:
         run: |
           gh release create latest_${{env.Branch}} --repo ${{github.repository}} --target ${{env.CommitHash}} --latest=false --prerelease --title '${{env.Title}} v1.${{env.PullRequest}}.${{env.CommitCount}}.${{env.AttemptCount}} | ${{env.CommitTitle}}' --notes '${{env.CommitDescription}}
           Build archive: https://github.com/${{github.repository}}/releases/tag/archive-${{env.Branch}}
-          Build log: https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}'
-          gh release upload latest_${{env.Branch}} --repo ${{github.repository}} --clobber "Release/${{env.Title}}.zip" "Release/${{env.Title}}_r${{env.CommitCount}}@${{env.CommitHashShort}}.zip"
+          Build log: https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}' || true
+          gh release upload latest_${{env.Branch}} --repo ${{github.repository}} --clobber "Release/${{env.Title}}.zip" "Release/${{env.Title}}_r${{env.CommitCount}}@${{env.CommitHashShort}}.zip" || true
   
       - name: Release - archive-${{env.Branch}}
         if: github.event_name == 'push'
