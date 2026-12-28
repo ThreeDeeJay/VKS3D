@@ -2208,9 +2208,19 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
             uint32_t w[] = {
                 op_(SpvOpFMul, 5),
                 m->ft,
+                convmag,
+                pw,
+                cc_
+            };
+            sb_push_n(out, w, 5);
+        }
+        {
+            uint32_t w[] = {
+                op_(SpvOpFMul, 5),
+                m->ft,
                 tmp,
                 sel,
-                pw
+                convmag
             };
             sb_push_n(out, w, 5);
         }
