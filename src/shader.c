@@ -1236,6 +1236,7 @@ remember_bound_pipeline(
         sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
         sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
         sd->cb_track[idx].subpass = 0;
+        sd->cb_track[idx].active_view_mask = 0;
 }
 
 void
@@ -15905,6 +15906,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     pCI[p].pVertexInputState ?
                     pCI[p].pVertexInputState->vertexBindingDescriptionCount : 0;
                 info->vs_hash = 0;
+                info->gs_module = VK_NULL_HANDLE;
+                info->patched_gs = VK_FALSE;
+                info->gs_hash = 0;
                 info->depth_test_enable = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthTestEnable : VK_FALSE;
                 info->depth_write_enable = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthWriteEnable : VK_FALSE;
                 info->depth_compare_op = pCI[p].pDepthStencilState ? pCI[p].pDepthStencilState->depthCompareOp : VK_COMPARE_OP_ALWAYS;
@@ -15938,6 +15942,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     if (st->stage == VK_SHADER_STAGE_GEOMETRY_BIT)
                     {
                         info->gs_module = st->module;
+                        info->patched_gs = (tmp_mod[p] != VK_NULL_HANDLE && st->module == tmp_mod[p]);
+                        StereoShaderCache gs_hash_tmp;
+                        StereoShaderCache *gs_cache = stereo_stage_spv(sd, &pCI[p].pStages[s], &gs_hash_tmp);
+                        info->gs_hash = gs_cache ? hash_spv(gs_cache->spv, gs_cache->words) : 0;
                     }
                     if (st->stage == VK_SHADER_STAGE_MESH_BIT_EXT)
                     {
