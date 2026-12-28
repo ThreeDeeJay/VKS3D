@@ -1324,6 +1324,7 @@ add_pipeline_info(
 typedef struct {
     SpvMod *m;
     bool have_view;
+    bool gs_probe;
     /* Provenance */
     bool has_projection_path;
     bool has_view_path;
@@ -2177,6 +2178,20 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
                     pw);
             }
         }
+    }
+    else if (c->gs_probe)
+    {
+        {
+            uint32_t w[] = {
+                op_(SpvOpFAdd, 5),
+                m->ft,
+                nx2,
+                px,
+                c->cf1
+            };
+            sb_push_n(out, w, 5);
+        }
+        STEREO_LOG("GS_CONST_POSITION_PROBE view=%u pos_x=%u constant=%u",lv,nx2,c->cf1);
     }
     else
     {
@@ -4011,6 +4026,7 @@ bool spirv_patch_stereo_vertex(
     {
         .m                   = &m,
         .have_view           = have_view,
+        .gs_probe            = is_gs,
         .has_projection_path = false,
         .has_view_path       = false,
         .uv4                 = uv4,
