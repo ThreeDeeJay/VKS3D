@@ -13693,6 +13693,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
     VkGraphicsPipelineCreateInfo     *infos   = malloc(N * sizeof(*infos));
     VkPipelineRasterizationStateCreateInfo *disabled_raster = calloc(N, sizeof(*disabled_raster));
     bool                             *disabled_vs = calloc(N, sizeof(*disabled_vs));
+    VkShaderModuleCreateInfo         *tmp_inline_smci = calloc(N, sizeof(*tmp_inline_smci));
+    uint32_t                        **tmp_inline_spv = calloc(N, sizeof(*tmp_inline_spv));
     StereoDebugCtx                   *dbg_out = calloc(N, sizeof(*dbg_out));
     for (uint32_t i = 0; i < N; i++)
     {
@@ -13701,8 +13703,8 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         dbg_out[i].proj_member_mask     = UINT32_MAX;
         dbg_out[i].proj_var             = UINT32_MAX;
     }
-    if (!tmp_mod||!tmp_fs_mod||!tst||!infos||!disabled_raster||!disabled_vs) {
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
+    if (!tmp_mod||!tmp_fs_mod||!tst||!infos||!disabled_raster||!disabled_vs||!tmp_inline_smci||!tmp_inline_spv) {
+        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs); free(tmp_inline_smci); free(tmp_inline_spv);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     memcpy(infos, pCI, N * sizeof(*infos));
@@ -15236,11 +15238,16 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             VkShaderModuleCreateInfo smci={
                 VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 NULL,0,pc2*4,patched};
+                const VkShaderModuleCreateInfo *inline_smci =
+                    stereo_stage_inline_spv(&ci->pStages[gs_stage]);
+                bool inline_stage =
+                    inline_smci &&
+                    ci->pStages[gs_stage].pNext == (const void *)inline_smci;
                 VkShaderModule tmp=VK_NULL_HANDLE;
                 VkResult mr=sd->real.CreateShaderModule(
                     sd->real_device,&smci,NULL,&tmp);
-                spirv_patched_free(patched);
                 if (mr!=VK_SUCCESS) {
+                    spirv_patched_free(patched);
                     STEREO_ERR(
                         "Pipe %u PathGS: module err %d",
                         p,mr);
@@ -15250,12 +15257,26 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 VkPipelineShaderStageCreateInfo *st=
                 malloc(sc*sizeof(*st));
                 if (!st) {
+                    spirv_patched_free(patched);
                     sd->real.DestroyShaderModule(
                         sd->real_device,tmp,NULL);
                     continue;
                 }
                 memcpy(st,ci->pStages,sc*sizeof(*st));
                 st[gs_stage].module = tmp;
+                if (inline_stage)
+                {
+                    tmp_inline_smci[p] = *inline_smci;
+                    tmp_inline_smci[p].codeSize = pc2 * 4;
+                    tmp_inline_smci[p].pCode = patched;
+                    st[gs_stage].pNext = &tmp_inline_smci[p];
+                    tmp_inline_spv[p] = patched;
+                    STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,gs_stage,e->words,pc2,(void*)tmp,(void*)patched);
+                }
+                else
+                {
+                    spirv_patched_free(patched);
+                }
                 infos[p].pStages = st;
                 tmp_mod[p] = tmp;
                 STEREO_LOG("PIPE_GS_MODULE p=%u disabled=%u original=%p patched=%p hash=%016llx words=%zu",p,shader_disabled,(void*)ci->pStages[gs_stage].module,(void*)tmp,(unsigned long long)spv_hash,e->words);
@@ -15843,8 +15864,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             if (tmp_fs_mod[p])
                 sd->real.DestroyShaderModule(sd->real_device,tmp_fs_mod[p],NULL);
             free(tst[p]);
+            if (tmp_inline_spv[p])
+                spirv_patched_free(tmp_inline_spv[p]);
         }
-        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
+        free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs); free(tmp_inline_smci); free(tmp_inline_spv);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     for (uint32_t p=0;p<N;p++)
@@ -16006,6 +16029,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         free(tst[p]);
     }
     free(original_vs_hash);
+    for (uint32_t p=0;p<N;p++)
+        if (tmp_inline_spv[p])
+            spirv_patched_free(tmp_inline_spv[p]);
+    free(tmp_inline_smci); free(tmp_inline_spv);
     free(tmp_mod); free(tmp_fs_mod); free(tst); free(infos); free(disabled_raster); free(disabled_vs);
     return res;
 }
