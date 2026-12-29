@@ -1307,6 +1307,29 @@ dr_stereo_eligible(
     return n > 0;
 }
 
+static void
+remember_active_view_mask(StereoDevice *sd,VkCommandBuffer cb,uint32_t view_mask)
+{
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == cb)
+        {
+            sd->cb_track[i].active_view_mask = view_mask;
+            return;
+        }
+    }
+    if (sd->cb_track_count >= MAX_CB_TRACK)
+        return;
+    CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
+    uint32_t idx = sd->cb_track_count++;
+    sd->cb_track[idx].cb = cb;
+    sd->cb_track[idx].pipeline = VK_NULL_HANDLE;
+    sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
+    sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
+    sd->cb_track[idx].subpass = 0;
+    sd->cb_track[idx].active_view_mask = view_mask;
+}
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBeginRendering(
     VkCommandBuffer commandBuffer,
@@ -1374,17 +1397,39 @@ stereo_CmdBeginRendering(
     //        pRenderingInfo->pDepthAttachment->storeOp);
     //}
     VkRenderingInfo modified = *pRenderingInfo;
+    bool eligible = dr_stereo_eligible(sd, pRenderingInfo);
     if (sd->stereo.multiview &&
         sd->stereo.enabled &&        
         !sd->stereo.shader_objects_mono &&
         modified.viewMask == 0 &&
-        dr_stereo_eligible(sd, pRenderingInfo))
+        eligible)
     {
         modified.viewMask = 0x3;
         //STEREO_LOG(
         //    "BEGIN_RENDERING_UPGRADE viewMask 0x0->0x3 layerCount=%u colors=%u",
         //    modified.layerCount,
         //    modified.colorAttachmentCount);
+    }
+    STEREO_LOG("BEGIN_RENDERING_STATE in=0x%x out=0x%x layers=%u colors=%u eligible=%u upgraded_views=%u depth=%p depth_upgraded=%u stencil=%p stencil_upgraded=%u",
+        pRenderingInfo->viewMask,
+        modified.viewMask,
+        pRenderingInfo->layerCount,
+        pRenderingInfo->colorAttachmentCount,
+        (unsigned)eligible,
+        sd->upgraded_view_count,
+        pRenderingInfo->pDepthAttachment ? (void *)(uintptr_t)pRenderingInfo->pDepthAttachment->imageView : NULL,
+        (unsigned)(pRenderingInfo->pDepthAttachment && dr_view_upgraded(sd,pRenderingInfo->pDepthAttachment->imageView)),
+        pRenderingInfo->pStencilAttachment ? (void *)(uintptr_t)pRenderingInfo->pStencilAttachment->imageView : NULL,
+        (unsigned)(pRenderingInfo->pStencilAttachment && dr_view_upgraded(sd,pRenderingInfo->pStencilAttachment->imageView)));
+    for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount && pRenderingInfo->pColorAttachments; i++)
+    {
+        const VkRenderingAttachmentInfo *a = &pRenderingInfo->pColorAttachments[i];
+        STEREO_LOG("BEGIN_RENDERING_COLOR index=%u view=%p upgraded=%u resolve=%p resolve_upgraded=%u",
+            i,
+            (void *)(uintptr_t)a->imageView,
+            (unsigned)dr_view_upgraded(sd,a->imageView),
+            (void *)(uintptr_t)a->resolveImageView,
+            (unsigned)dr_view_upgraded(sd,a->resolveImageView));
     }
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
@@ -1397,6 +1442,7 @@ stereo_CmdBeginRendering(
     //    sd->real.CmdBeginRendering,
     //    modified.viewMask,
     //    modified.layerCount);
+    remember_active_view_mask(sd, commandBuffer, modified.viewMask);
     sd->real.CmdBeginRendering(
         commandBuffer,
         &modified);
@@ -1430,6 +1476,7 @@ stereo_CmdEndRendering(
     //STEREO_LOG(
     //    "END_RENDERING FORWARD real=%p",
     //    sd->real.CmdEndRendering);
+    remember_active_view_mask(sd, commandBuffer, 0);
     sd->real.CmdEndRendering(commandBuffer);
 }
 
@@ -1818,6 +1865,15 @@ stereo_CmdDrawIndexed(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    uint32_t active_view_mask = 0;
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            active_view_mask = sd->cb_track[i].active_view_mask;
+            break;
+        }
+    }
     if (info)
     {
         STEREO_LOG(
@@ -1861,7 +1917,7 @@ stereo_CmdDrawIndexed(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
+    STEREO_LOG("DRAW_TRACE type=INDEXED cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx gs_hash=%016llx patched_vs=%u patched_gs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u rp_view_mask=0x%X has_multiview=%u active_view_mask=0x%X index_count=%u instance_count=%u first_index=%u vertex_offset=%d first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),(unsigned long long)(info?info->gs_hash:0),info?info->patched_vs:0,info?info->patched_gs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,active_view_mask,indexCount,instanceCount,firstIndex,vertexOffset,firstInstance);
     sd->real.CmdDrawIndexed(
         commandBuffer,
         indexCount,
@@ -1891,6 +1947,15 @@ stereo_CmdDraw(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    uint32_t active_view_mask = 0;
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            active_view_mask = sd->cb_track[i].active_view_mask;
+            break;
+        }
+    }
     if (info)
     {
         STEREO_LOG(
@@ -1926,7 +1991,7 @@ stereo_CmdDraw(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=DIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u vertex_count=%u instance_count=%u first_vertex=%u first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,vertexCount,instanceCount,firstVertex,firstInstance);
+    STEREO_LOG("DRAW_TRACE type=DIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx gs_hash=%016llx patched_vs=%u patched_gs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u rp_view_mask=0x%X has_multiview=%u active_view_mask=0x%X vertex_count=%u instance_count=%u first_vertex=%u first_instance=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),(unsigned long long)(info?info->gs_hash:0),info?info->patched_vs:0,info?info->patched_gs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,active_view_mask,vertexCount,instanceCount,firstVertex,firstInstance);
     sd->real.CmdDraw(
         commandBuffer,
         vertexCount,
@@ -1955,6 +2020,15 @@ stereo_CmdDrawIndirect(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    uint32_t active_view_mask = 0;
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            active_view_mask = sd->cb_track[i].active_view_mask;
+            break;
+        }
+    }
     if (info)
     {
         STEREO_LOG(
@@ -1986,7 +2060,7 @@ stereo_CmdDrawIndirect(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u buffer=%p view_mask=0x%X has_multiview=%u offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    STEREO_LOG("DRAW_TRACE type=INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx gs_hash=%016llx patched_vs=%u patched_gs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u rp_view_mask=0x%X has_multiview=%u active_view_mask=0x%X buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),(unsigned long long)(info?info->gs_hash:0),info?info->patched_vs:0,info?info->patched_gs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,active_view_mask,(void*)buffer,(unsigned long long)offset,drawCount,stride);
     sd->real.CmdDrawIndirect(
         commandBuffer,
         buffer,
@@ -2015,6 +2089,15 @@ stereo_CmdDrawIndexedIndirect(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    uint32_t active_view_mask = 0;
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            active_view_mask = sd->cb_track[i].active_view_mask;
+            break;
+        }
+    }
     if (info)
     {
     STEREO_LOG(
@@ -2046,7 +2129,7 @@ stereo_CmdDrawIndexedIndirect(
             break;
         }
     }
-    STEREO_LOG("DRAW_TRACE type=INDEXED_INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx patched_vs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u view_mask=0x%X has_multiview=%u buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),info?info->patched_vs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,(void*)buffer,(unsigned long long)offset,drawCount,stride);
+    STEREO_LOG("DRAW_TRACE type=INDEXED_INDIRECT cb=%p pipe=%p rp=%p fb=%p known=%u quad=%u vs_hash=%016llx gs_hash=%016llx patched_vs=%u patched_gs=%u patched_fs=%u depth_test=%u depth_write=%u depth_compare=%u blend=%u rp_view_mask=0x%X has_multiview=%u active_view_mask=0x%X buffer=%p offset=%llu draw_count=%u stride=%u",(void*)commandBuffer,(void*)pipe,(void*)rp,(void*)fb,info!=NULL,info?info->is_quad:0,(unsigned long long)(info?info->vs_hash:0),(unsigned long long)(info?info->gs_hash:0),info?info->patched_vs:0,info?info->patched_gs:0,info?info->patched_fs:0,info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->blend_enable:0,rp_view_mask,rp_has_multiview,active_view_mask,(void*)buffer,(unsigned long long)offset,drawCount,stride);
     sd->real.CmdDrawIndexedIndirect(
         commandBuffer,
         buffer,

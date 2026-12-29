@@ -580,11 +580,13 @@ typedef struct StereoPipelineInfo
     VkBool32 patched_rt_raygen;
     VkBool32 patched_vs;
     VkBool32 patched_fs;
+    VkBool32 patched_gs;
     VkBool32 patched_ms;
     /* Classification recorded at pipeline creation */
     VkBool32 is_quad;
     uint32_t vertex_binding_count;
     uint64_t vs_hash;
+    uint64_t gs_hash;
     VkBool32 depth_test_enable;
     VkBool32 depth_write_enable;
     VkCompareOp depth_compare_op;
@@ -699,6 +701,7 @@ typedef struct StereoDevice {
         uint32_t subpass;
         VkRenderPass render_pass;
         VkFramebuffer framebuffer;
+        uint32_t active_view_mask;
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];
