@@ -1,0 +1,16 @@
+html,body{margin:0;padding:0;width:100%;min-height:100%;background:#1a1a1a;color:#e6e6e6;font-family:Arial,sans-serif;}
+body{box-sizing:border-box;width:100%;margin:0 auto;padding:32px;text-align:left;}
+body>main{width:100%;max-width:none;margin:0 auto;box-sizing:border-box;}
+body>*{box-sizing:border-box;}
+a:link{color:#0969da;}
+a:visited{color:#8957e5;}
+a:hover{color:#58a6ff;text-decoration:underline;}
+a:active{color:#d2a8ff;}
+table{border-collapse:collapse;border-spacing:0;width:100%;max-width:none;margin:16px 0;table-layout:auto;}
+th,td{border:1px solid #555;padding:8px 12px;text-align:left;color:#e6e6e6;}
+th{font-weight:600;background:#292929;}
+tr:nth-child(even){background:#242424;}
+img{max-width:100%;height:auto;object-fit:contain;vertical-align:middle;}
+pre{overflow-x:auto;text-align:left;max-width:100%;}
+code{color:#dcdcdc;}
+hr{border:0;border-top:1px solid #505050;}
