@@ -196,6 +196,11 @@ jobs:
           name: ${{env.Title}}-Win64-Release
           path: Artifacts/Win64/
 
+      - name: Set up Pandoc
+        uses: r-lib/actions/setup-pandoc@v2
+        with:
+          pandoc-version: '3.8.3'
+
       - name: Deploy
         run: |
           mkdir "Release"
@@ -210,7 +215,11 @@ jobs:
           mkdir "Release/VKS3D/Documentation"
           mv "LICENSE" "Release/VKS3D/Documentation/VKS3D_License_GPL-3.0.txt"
           mv "README.md" "Release/VKS3D/Documentation/VKS3D_ReadMe.txt"
-          gh api repos/${{github.repository}}/releases/tags/stable --jq .body > "Release/VKS3D/Documentation/VKS3D_ReadMe.txt" || true
+          gh api repos/${{github.repository}}/releases/tags/stable --jq .body                                                                              > "Release/VKS3D/Documentation/VKS3D_ReadMe.md" || true
+          pandoc -f gfm -t html5 -s --metadata charset=UTF-8 --syntax-highlighting=idiomatic --wrap=none --include-in-header="scripts/VKS3D_Style.html"   -o "Release/VKS3D/Documentation/VKS3D_ReadMe.html" "Release/VKS3D/Documentation/VKS3D_ReadMe.md" || true
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSE"                  -o "Release/VKS3D/Documentation/SPIRV-Headers_License.txt"
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSES/CC-BY-4.0.txt"   -o "Release/VKS3D/Documentation/SPIRV-Headers_License_CC-BY-4.0.txt"
+          curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/refs/heads/main/LICENSES/MIT.txt"         -o "Release/VKS3D/Documentation/SPIRV-Headers_License_MIT.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/oneup03/NV3D-Lib/refs/heads/main/LICENSE"                            -o "Release/VKS3D/Documentation/NV3D-Lib_License_LGPL-2.1.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/refs/heads/main/LICENSES/Apache-2.0.txt" -o "Release/VKS3D/Documentation/Vulkan-Headers_License_Apache-2.0.txt"
           curl --ssl-revoke-best-effort --fail -L "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/refs/heads/main/LICENSES/MIT.txt"        -o "Release/VKS3D/Documentation/Vulkan-Headers_License_MIT.txt"
@@ -238,8 +247,8 @@ jobs:
         run: |
           gh release create latest_${{env.Branch}} --repo ${{github.repository}} --target ${{env.CommitHash}} --latest=false --prerelease --title '${{env.Title}} v1.${{env.PullRequest}}.${{env.CommitCount}}.${{env.AttemptCount}} | ${{env.CommitTitle}}' --notes '${{env.CommitDescription}}
           Build archive: https://github.com/${{github.repository}}/releases/tag/archive-${{env.Branch}}
-          Build log: https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}'
-          gh release upload latest_${{env.Branch}} --repo ${{github.repository}} --clobber "Release/${{env.Title}}.zip" "Release/${{env.Title}}_r${{env.CommitCount}}@${{env.CommitHashShort}}.zip"
+          Build log: https://github.com/${{github.repository}}/actions/runs/${{github.run_id}}' || true
+          gh release upload latest_${{env.Branch}} --repo ${{github.repository}} --clobber "Release/${{env.Title}}.zip" "Release/${{env.Title}}_r${{env.CommitCount}}@${{env.CommitHashShort}}.zip" || true
   
       - name: Release - archive-${{env.Branch}}
         if: github.event_name == 'push'
