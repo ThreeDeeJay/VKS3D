@@ -1138,60 +1138,6 @@ static void spv_scan(SpvMod *m)
         m->pos_is_block);
 }
 
-static bool spv_vs_position_w_is_one(const SpvMod *m)
-{
-    if (!m || !m->words || !m->pos_var || !m->ft || !m->ut)
-        return false;
-    uint8_t *constant_one = calloc(m->value_capacity, sizeof(*constant_one));
-    uint8_t *constant_three = calloc(m->value_capacity, sizeof(*constant_three));
-    uint8_t *position_w_ptr = calloc(m->value_capacity, sizeof(*position_w_ptr));
-    if (!constant_one || !constant_three || !position_w_ptr)
-    {
-        free(constant_one);
-        free(constant_three);
-        free(position_w_ptr);
-        return false;
-    }
-    size_t i = 5;
-    while (i < m->count)
-    {
-        uint32_t wc = m->words[i] >> 16;
-        uint32_t op = m->words[i] & 0xffffu;
-        if (!wc || i + wc > m->count)
-            break;
-        const uint32_t *w = &m->words[i];
-        if (op == SpvOpConstant && wc >= 4 && w[2] < m->value_capacity)
-        {
-            if (w[1] == m->ft && w[3] == 0x3f800000u)
-                constant_one[w[2]] = 1;
-            if (w[1] == m->ut && w[3] == 3u)
-                constant_three[w[2]] = 1;
-        }
-        i += wc;
-    }
-    bool found = false;
-    i = 5;
-    while (i < m->count)
-    {
-        uint32_t wc = m->words[i] >> 16;
-        uint32_t op = m->words[i] & 0xffffu;
-        if (!wc || i + wc > m->count)
-            break;
-        const uint32_t *w = &m->words[i];
-        if ((op == SpvOpAccessChain || op == SpvOpInBoundsAccessChain) && wc >= 5 && w[2] < m->value_capacity && w[3] == m->pos_var && w[4] < m->value_capacity && constant_three[w[4]])
-            position_w_ptr[w[2]] = 1;
-        else if (op == SpvOpStore && wc >= 3 && w[1] < m->value_capacity && w[2] < m->value_capacity && position_w_ptr[w[1]] && constant_one[w[2]])
-        {
-            found = true;
-            break;
-        }
-        i += wc;
-    }
-    free(constant_one);
-    free(constant_three);
-    free(position_w_ptr);
-    return found;
-}
 /* Vertex shader that has user vertex attributes but never reads a uniform/storage/push
  * buffer and has no matrix/dot math: it cannot apply a camera/projection transform, so
  * its vertices are already in clip/screen space (HUD, text, menu sprites).  Works on any
@@ -1393,7 +1339,6 @@ typedef struct {
     uint32_t cc;
     uint32_t projection_mode;
     uint32_t bg_expand;
-    bool clip_space_w_one;
     float lo_dbg;
     float ro_dbg;
     bool force_far_depth;
@@ -1838,11 +1783,6 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
         cc_  = dc;
         bgx_ = db;
         STEREO_LOG("VS_DYN_LOAD left=%u right=%u conv=%u bg=%u ptr_t=%u", dl, dr, dc, db, c->dyn_ptr_t);
-    }
-    if (c->clip_space_w_one && !c->force_far_depth)
-    {
-        cc_ = c->cf0;
-        STEREO_LOG("VS_CLIP_SPACE_NO_CONVERGENCE enabled=1 conv=%u",cc_);
     }
     if (m->pos_is_block)
     {
@@ -3463,21 +3403,6 @@ bool spirv_patch_stereo_vertex(
      * - entry point classification
      */
     spv_scan(&m);
-    bool clip_space_w_one =
-        m.exec_model == SpvExecVertex &&
-        m.pos_var &&
-        !m.pos_is_block &&
-        m.has_vertex_attr &&
-        m.has_buffer_var &&
-        m.location0_count == 2 &&
-        !m.has_matrix_ops &&
-        !m.has_vector_matrix_ops &&
-        !m.proj_found &&
-        m.dot_count == 0 &&
-        !m.has_emit_vertex &&
-        spv_vs_position_w_is_one(&m);
-    if (clip_space_w_one)
-        STEREO_LOG("VS_CLIP_SPACE_W_ONE no_convergence=1 location0=%u buffer=%u vertex_attr=%u",m.location0_count,m.has_buffer_var,m.has_vertex_attr);
     bool mono_shadow_cfg = cfg && cfg->mono_shadow;
     bool mono_shadow_dbg = dbg != NULL;
     bool mono_shadow_stage = mono_shadow_dbg && dbg->stage == (uint32_t)VK_SHADER_STAGE_VERTEX_BIT;
@@ -4101,7 +4026,6 @@ bool spirv_patch_stereo_vertex(
         .force_far_depth     = force_far_depth,
         .procedural_sky      = procedural_sky,
         .bg_expand           = id_bg_expand,
-        .clip_space_w_one    = clip_space_w_one,
         .lo_dbg              = lo,
         .ro_dbg              = ro,
         .dyn_ptr_t           = dyn_on ? dyn_ptr : 0,
