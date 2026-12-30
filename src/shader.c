@@ -1370,6 +1370,7 @@ typedef struct StereoDebugCtx {
     VkBool32 depth_test_enable;
     VkBool32 depth_write_enable;
     VkPrimitiveTopology topology;
+    bool point_shadow_stereo;
 } StereoDebugCtx;
 
 static uint32_t
@@ -1783,6 +1784,11 @@ static void emit_body(SpvBuf *out, const BodyCtx *c, uint32_t *nid)
         cc_  = dc;
         bgx_ = db;
         STEREO_LOG("VS_DYN_LOAD left=%u right=%u conv=%u bg=%u ptr_t=%u", dl, dr, dc, db, c->dyn_ptr_t);
+    }
+    if(c->dbg&&c->dbg->point_shadow_stereo&&!c->force_far_depth)
+    {
+        cc_=c->cf0;
+        STEREO_LOG("VS_POINT_SHADOW_STEREO enabled=1 pipeline=%u",c->dbg->pipeline_index);
     }
     if (m->pos_is_block)
     {
@@ -13362,6 +13368,117 @@ stereo_fs_shadow_receiver_signature(const uint32_t *w,size_t words)
 }
 
 static bool
+stereo_fs_point_shadow_signature(const uint32_t *w,size_t words)
+{
+    if(!w||words<5||w[0]!=SPIRV_MAGIC||!w[3]||w[3]>1048576)
+        return false;
+    uint32_t bound=w[3];
+    uint32_t *sets=malloc(bound*sizeof(uint32_t));
+    uint32_t *bindings=malloc(bound*sizeof(uint32_t));
+    uint32_t *locations=malloc(bound*sizeof(uint32_t));
+    uint32_t *storage=malloc(bound*sizeof(uint32_t));
+    uint8_t *point_coord=calloc(bound,1);
+    if(!sets||!bindings||!locations||!storage||!point_coord)
+    {
+        free(sets);free(bindings);free(locations);free(storage);free(point_coord);
+        return false;
+    }
+    for(uint32_t id=0;id<bound;id++)
+        sets[id]=bindings[id]=locations[id]=storage[id]=~0u;
+    for(size_t i=5;i<words;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>words)
+            break;
+        if(op==SpvOpDecorate&&wc>=4&&w[i+1]<bound)
+        {
+            uint32_t id=w[i+1];
+            if(w[i+2]==SpvDecorationDescriptorSet)sets[id]=w[i+3];
+            else if(w[i+2]==SpvDecorationBinding)bindings[id]=w[i+3];
+            else if(w[i+2]==SpvDecorationLocation)locations[id]=w[i+3];
+            else if(w[i+2]==SpvDecorationBuiltIn&&w[i+3]==SpvBuiltInPointCoord)point_coord[id]=1;
+        }
+        else if(op==SpvOpVariable&&wc>=4&&w[i+2]<bound)
+            storage[w[i+2]]=w[i+3];
+        i+=wc;
+    }
+    bool point_input=false,input_texcoord=false,output_color=false,shadow_image=false,shadow_params=false;
+    for(uint32_t id=0;id<bound;id++)
+    {
+        if(storage[id]==SpvStorageClassInput&&point_coord[id])point_input=true;
+        if(storage[id]==SpvStorageClassInput&&locations[id]==1)input_texcoord=true;
+        if(storage[id]==SpvStorageClassOutput&&locations[id]==0)output_color=true;
+        if(storage[id]==SpvStorageClassUniformConstant&&sets[id]==1&&bindings[id]==0)shadow_image=true;
+        if(storage[id]==SpvStorageClassUniform&&sets[id]==2&&bindings[id]==1)shadow_params=true;
+    }
+    bool sampled=false;
+    for(size_t i=5;i<words;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>words)break;
+        if(op==SpvOpImageSampleImplicitLod||op==SpvOpImageSampleExplicitLod||op==SpvOpImageGather||op==SpvOpImageDrefGather)
+            sampled=true;
+        i+=wc;
+    }
+    bool result=point_input&&input_texcoord&&output_color&&shadow_image&&shadow_params&&sampled;
+    free(sets);free(bindings);free(locations);free(storage);free(point_coord);
+    return result;
+}
+
+static bool
+spv_vs_point_shadow_signature(const uint32_t *w,size_t words)
+{
+    if(!w||words<5||w[0]!=SPIRV_MAGIC||!w[3]||w[3]>1048576)
+        return false;
+    uint32_t bound=w[3];
+    uint8_t *point_size=calloc(bound,1);
+    uint8_t *input0=calloc(bound,1);
+    uint8_t *input1=calloc(bound,1);
+    uint8_t *position=calloc(bound,1);
+    uint32_t *storage=malloc(bound*sizeof(uint32_t));
+    if(!point_size||!input0||!input1||!position||!storage)
+    {
+        free(point_size);free(input0);free(input1);free(position);free(storage);
+        return false;
+    }
+    for(uint32_t id=0;id<bound;id++)storage[id]=~0u;
+    for(size_t i=5;i<words;)
+    {
+        uint32_t wc=w[i]>>16;
+        uint32_t op=w[i]&0xffff;
+        if(!wc||i+wc>words)break;
+        if(op==SpvOpDecorate&&wc>=4&&w[i+1]<bound)
+        {
+            if(w[i+2]==SpvDecorationBuiltIn&&w[i+3]==SpvBuiltInPointSize)point_size[w[i+1]]=1;
+            else if(w[i+2]==SpvDecorationBuiltIn&&w[i+3]==SpvBuiltInPosition)position[w[i+1]]=1;
+            else if(w[i+2]==SpvDecorationLocation&&w[i+3]==0)input0[w[i+1]]=1;
+            else if(w[i+2]==SpvDecorationLocation&&w[i+3]==1)input1[w[i+1]]=1;
+        }
+        else if(op==SpvOpVariable&&wc>=4&&w[i+2]<bound)storage[w[i+2]]=w[i+3];
+        i+=wc;
+    }
+    bool has_point_size=false,has_position=false,has_input0=false,has_input1=false,matrix_ops=false;
+    for(uint32_t id=0;id<bound;id++)
+    {
+        has_point_size|=storage[id]==SpvStorageClassOutput&&point_size[id];
+        has_position|=storage[id]==SpvStorageClassOutput&&position[id];
+        has_input0|=storage[id]==SpvStorageClassInput&&input0[id];
+        has_input1|=storage[id]==SpvStorageClassInput&&input1[id];
+    }
+    for(size_t i=5;i<words;)
+    {
+        uint32_t wc=w[i]>>16,op=w[i]&0xffff;
+        if(!wc||i+wc>words)break;
+        if(op==SpvOpMatrixTimesVector||op==SpvOpVectorTimesMatrix||op==SpvOpDot)matrix_ops=true;
+        i+=wc;
+    }
+    free(point_size);free(input0);free(input1);free(position);free(storage);
+    return has_point_size&&has_position&&has_input0&&has_input1&&!matrix_ops&&spv_has_six_float_clip_distance_output(w,words);
+}
+
+static bool
 stereo_fs_uses_arrayed_image_sample(const uint32_t *w, size_t words)
 {
     if (!w || words < 5 || w[0] != SPIRV_MAGIC || !w[3] || w[3] > 1048576)
@@ -15550,6 +15667,17 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 .depth_write_enable = ci->pDepthStencilState ? ci->pDepthStencilState->depthWriteEnable : VK_FALSE,
                 .topology = ci->pInputAssemblyState ? ci->pInputAssemblyState->topology : VK_PRIMITIVE_TOPOLOGY_MAX_ENUM
             };
+            bool point_shadow_fs=false;
+            StereoShaderCache point_shadow_fs_tmp;
+            if(has_fs&&fs_stage!=~0u)
+            {
+                StereoShaderCache *pfs=stereo_stage_spv(sd,&ci->pStages[fs_stage],&point_shadow_fs_tmp);
+                if(pfs)point_shadow_fs=stereo_fs_point_shadow_signature(pfs->spv,pfs->words);
+            }
+            bool point_shadow_vs=spv_vs_point_shadow_signature(e->spv,e->words);
+            dbgB->point_shadow_stereo=in_mv_rp&&has_dynamic_rendering&&dynamic_rendering_formats_valid&&dynamic_color_count==1&&dynamic_color0==VK_FORMAT_R16_SFLOAT&&dynamic_depth==VK_FORMAT_UNDEFINED&&!has_gs&&!has_tes&&!has_tcs&&!has_ms&&(!ci->pDepthStencilState||(!ci->pDepthStencilState->depthTestEnable&&!ci->pDepthStencilState->depthWriteEnable))&&ci->pInputAssemblyState&&ci->pInputAssemblyState->topology==VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&ci->pVertexInputState&&ci->pVertexInputState->vertexBindingDescriptionCount==1&&ci->pVertexInputState->vertexAttributeDescriptionCount==2&&point_shadow_vs&&point_shadow_fs;
+            if(dbgB->point_shadow_stereo)
+                STEREO_LOG("PIPE_POINT_SHADOW_STEREO p=%u vs=%016llx fs=%016llx format=%u",p,(unsigned long long)hash_spv(e->spv,e->words),(unsigned long long)fs_hash,dynamic_color0);
             if (sd->stereo.mono_fullscreen_quad && procedural_quad_pipeline)
             {
                 STEREO_LOG("PROCEDURAL_QUAD_VS_SKIP p=%u procedural=%u color=%u depth=%u blend=%u",p,vs_procedural_index_quad,dynamic_color0,dynamic_depth,ci->pColorBlendState->pAttachments[0].blendEnable);
