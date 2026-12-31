@@ -14044,12 +14044,13 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 (unsigned long long)stage_hash,
                 sc ? sc->words : 0,
                 gpl_flags);
-            if (inline_smci && inline_smci->pCode && inline_smci->codeSize >= 20 && (inline_smci->codeSize & 3) == 0 && stage_hash)
+            if (sc && sc->spv && sc->words >= 5 && stage_hash)
             {
                 const char *dump = stereo_getenv("VKS3D_DUMP_SPIRV");
                 const char *suffix =
                     stage->stage == VK_SHADER_STAGE_VERTEX_BIT ? "-vs.spv" :
-                    stage->stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT ? "-ts.spv" :
+                    stage->stage == VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT ? "-tcs.spv" :
+                    stage->stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT ? "-tes.spv" :
                     stage->stage == VK_SHADER_STAGE_GEOMETRY_BIT ? "-gs.spv" :
                     stage->stage == VK_SHADER_STAGE_FRAGMENT_BIT ? "-fs.spv" :
                     stage->stage == VK_SHADER_STAGE_MESH_BIT_EXT ? "-ms.spv" : NULL;
@@ -14063,9 +14064,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         fp = fopen(path,"wb");
                         if (fp)
                         {
-                            fwrite(inline_smci->pCode,1,inline_smci->codeSize,fp);
+                            fwrite(sc->spv,4,sc->words,fp);
                             fclose(fp);
-                            STEREO_LOG("INLINE_STAGE_DUMP p=%u index=%u stage=0x%x path=%s words=%zu hash=%016llx",p,s2,stage->stage,path,sc->words,(unsigned long long)stage_hash);
+                            STEREO_LOG("STAGE_SPV_DUMP p=%u index=%u stage=0x%x path=%s words=%zu hash=%016llx inline=%u",p,s2,stage->stage,path,sc->words,(unsigned long long)stage_hash,inline_smci != NULL);
                         }
                     }
                     else
@@ -14651,7 +14652,10 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             stereo_vs_uses_transformed_position(vs_probe->spv,vs_probe->words);
         }
         STEREO_LOG("FS_GATE p=%u quad=%u vs_fullscreen=%u vs_quad_fs=%u has_vs=%u has_fs=%u in_mv=%u ms=%u gs=%u tes=%u tcs=%u fs_stage=%u stages=%u fs_fragcoord_sample=%u fs_stereo_dref_sample=%u fs_image_sample=%u fs_v2_input_sample=%u fs_arrayed_sample=%u vs_matrix_ops=%u vs_position_transform=%u",p,is_quad,vs_fullscreen,vs_quad_fs,has_vs,has_fs,in_mv_rp,has_ms,has_gs,has_tes,has_tcs,fs_stage,ci->stageCount,fs_fragcoord_sample,fs_stereo_dref_sample,fs_image_sample,fs_v2_input_sample,fs_arrayed_sample,vs_matrix_ops,vs_position_transform);
-        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)((has_vs && vs_stage != ~0u && cache_find(sd,ci->pStages[vs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[vs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module) ? cache_find(sd,ci->pStages[fs_stage].module)->words : 0) : 0),(unsigned long long)((has_fs && fs_stage != ~0u && cache_find(sd,ci->pStages[fs_stage].module)) ? hash_spv(cache_find(sd,ci->pStages[fs_stage].module)->spv,cache_find(sd,ci->pStages[fs_stage].module)->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
+        StereoShaderCache route_vs_tmp, route_fs_tmp;
+        StereoShaderCache *route_vs_cache = (has_vs && vs_stage != ~0u) ? stereo_stage_spv(sd,&ci->pStages[vs_stage],&route_vs_tmp) : NULL;
+        StereoShaderCache *route_fs_cache = (has_fs && fs_stage != ~0u) ? stereo_stage_spv(sd,&ci->pStages[fs_stage],&route_fs_tmp) : NULL;
+        STEREO_LOG("ROUTE_SHADERS p=%u vs_hash=%016llx fs_hash=%016llx in_mv=%u quad=%u vs_fullscreen=%u",(unsigned)p,(unsigned long long)(route_vs_cache ? hash_spv(route_vs_cache->spv,route_vs_cache->words) : 0),(unsigned long long)(route_fs_cache ? hash_spv(route_fs_cache->spv,route_fs_cache->words) : 0),in_mv_rp,is_quad,vs_fullscreen);
         if ((vs_fullscreen || is_quad || fs_fragcoord_sample || fs_stereo_dref_sample || (fs_image_sample && fs_v2_input_sample && vs_matrix_ops) || (fs_image_sample && vs_position_transform && !fs_arrayed_sample) || (!has_vs && (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0)) &&
             !has_ms &&
             !has_gs &&
