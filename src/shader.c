@@ -15725,7 +15725,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 tmp_inline_smci[p * 8 + vs_stage].pCode = patched;
                 st[vs_stage].pNext = &tmp_inline_smci[p * 8 + vs_stage];
                 tmp_inline_spv[p * 8 + vs_stage] = patched;
-                STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,vs_stage,vs_cache->words,pc2,(void*)tmp,(void*)patched);
+                STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,vs_stage,e->words,pc2,(void*)tmp,(void*)patched);
             }
             else
             {
