@@ -14916,19 +14916,32 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
             VkShaderModuleCreateInfo smci={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 NULL,0,pc2*4,patched};
+            const VkShaderModuleCreateInfo *inline_smci = stereo_stage_inline_spv(&ci->pStages[fs_s]);
+            bool inline_stage = inline_smci && ci->pStages[fs_s].pNext == (const void *)inline_smci;
             VkShaderModule tmp=VK_NULL_HANDLE;
             VkResult mr=sd->real.CreateShaderModule(sd->real_device,&smci,NULL,&tmp);
             STEREO_LOG("FS_CREATE_MODULE_RESULT p=%u hash=%016llx result=%d module=%p words=%zu",p,(unsigned long long)spv_hash,mr,(void*)tmp,pc2);
-            spirv_patched_free(patched);
             if (mr!=VK_SUCCESS) {
+                spirv_patched_free(patched);
                 STEREO_ERR("Pipe %u: quad FS module err %d",p,mr); continue; }
             uint32_t sc2=ci->stageCount;
             VkPipelineShaderStageCreateInfo *st=malloc(sc2*sizeof(*st));
-            if (!st) { sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
+            if (!st) { spirv_patched_free(patched); sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
             memcpy(st,ci->pStages,sc2*sizeof(*st));
             st[fs_s].module = tmp;
-            if (stereo_stage_inline_spv(&st[fs_s]))
-            st[fs_s].pNext = NULL;
+            if (inline_stage)
+            {
+                tmp_inline_smci[p] = *inline_smci;
+                tmp_inline_smci[p].codeSize = pc2 * 4;
+                tmp_inline_smci[p].pCode = patched;
+                st[fs_s].pNext = &tmp_inline_smci[p];
+                tmp_inline_spv[p] = patched;
+                STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,fs_s,e->words,pc2,(void*)tmp,(void*)patched);
+            }
+            else
+            {
+                spirv_patched_free(patched);
+            }
             infos[p].pStages = st;
             STEREO_LOG("FS_PATCH_MODULE_CREATED p=%u module=%p",p,(void *)tmp);
             tmp_fs_mod[p] = tmp;
@@ -15290,8 +15303,9 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
         /* ── Path A: patch existing TES ──────────────────────────────── */
         if (has_tes && tes_stage!=~0u) {
-            StereoShaderCache *e=cache_find(sd, ci->pStages[tes_stage].module);
-            if (!e) { STEREO_LOG("Pipe %u PathA: TES not cached",p); continue; }
+            StereoShaderCache tes_inline_cache;
+            StereoShaderCache *e=stereo_stage_spv(sd,&ci->pStages[tes_stage],&tes_inline_cache);
+            if (!e) { STEREO_LOG("Pipe %u PathA: TES SPIR-V unavailable module=%p inline=%u",p,(void*)ci->pStages[tes_stage].module,stereo_stage_inline_spv(&ci->pStages[tes_stage])!=NULL); continue; }
             STEREO_LOG(
                 "SHADER_MODULE stage=TES hash=%016llx words=%zu module=%p",
                 (unsigned long long)hash_spv(e->spv, e->words),
@@ -15387,16 +15401,31 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
             VkShaderModuleCreateInfo smci={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 NULL,0,pc2*4,patched};
+            const VkShaderModuleCreateInfo *inline_smci = stereo_stage_inline_spv(&ci->pStages[tes_stage]);
+            bool inline_stage = inline_smci && ci->pStages[tes_stage].pNext == (const void *)inline_smci;
             VkShaderModule tmp=VK_NULL_HANDLE;
             VkResult mr=sd->real.CreateShaderModule(sd->real_device,&smci,NULL,&tmp);
-            spirv_patched_free(patched);
             if (mr!=VK_SUCCESS) {
+                spirv_patched_free(patched);
                 STEREO_ERR("Pipe %u PathA: module err %d",p,mr); continue; }
             uint32_t sc=ci->stageCount;
             VkPipelineShaderStageCreateInfo *st=malloc(sc*sizeof(*st));
-            if (!st) { sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
+            if (!st) { spirv_patched_free(patched); sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
             memcpy(st,ci->pStages,sc*sizeof(*st));
             st[tes_stage].module = tmp;
+            if (inline_stage)
+            {
+                tmp_inline_smci[p] = *inline_smci;
+                tmp_inline_smci[p].codeSize = pc2 * 4;
+                tmp_inline_smci[p].pCode = patched;
+                st[tes_stage].pNext = &tmp_inline_smci[p];
+                tmp_inline_spv[p] = patched;
+                STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,tes_stage,e->words,pc2,(void*)tmp,(void*)patched);
+            }
+            else
+            {
+                spirv_patched_free(patched);
+            }
             infos[p].pStages = st;
             tmp_mod[p] = tmp;
             tst[p] = st;
@@ -15674,21 +15703,34 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
             }
             VkShaderModuleCreateInfo smci={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                 NULL,0,pc2*4,patched};
+            const VkShaderModuleCreateInfo *inline_smci = stereo_stage_inline_spv(&ci->pStages[vs_stage]);
+            bool inline_stage = inline_smci && ci->pStages[vs_stage].pNext == (const void *)inline_smci;
             VkShaderModule tmp=VK_NULL_HANDLE;
             VkResult mr=sd->real.CreateShaderModule(sd->real_device,&smci,NULL,&tmp);
-            spirv_patched_free(patched);
             if (mr!=VK_SUCCESS) {
+                spirv_patched_free(patched);
                 STEREO_ERR("Pipe %u PathB: VS module err %d",p,mr); continue; }
             uint32_t sc=ci->stageCount;
             VkPipelineShaderStageCreateInfo *st=tst[p];
             if (!st) {
             st=malloc(sc*sizeof(*st));
-            if (!st) { sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
+            if (!st) { spirv_patched_free(patched); sd->real.DestroyShaderModule(sd->real_device,tmp,NULL); continue; }
             memcpy(st,ci->pStages,sc*sizeof(*st));
             }
             st[vs_stage].module = tmp;
-            if (stereo_stage_inline_spv(&st[vs_stage]))
-            st[vs_stage].pNext = NULL;
+            if (inline_stage)
+            {
+                tmp_inline_smci[p] = *inline_smci;
+                tmp_inline_smci[p].codeSize = pc2 * 4;
+                tmp_inline_smci[p].pCode = patched;
+                st[vs_stage].pNext = &tmp_inline_smci[p];
+                tmp_inline_spv[p] = patched;
+                STEREO_LOG("PIPE_INLINE_SPV_PATCH p=%u stage=%u original_words=%zu patched_words=%zu module=%p inline=%p",p,vs_stage,e->words,pc2,(void*)tmp,(void*)patched);
+            }
+            else
+            {
+                spirv_patched_free(patched);
+            }
             infos[p].pStages = st;
             tmp_mod[p] = tmp;
             tst[p] = st;
