@@ -601,6 +601,9 @@ typedef struct StereoPipelineInfo
     uint32_t proj_var;
 } StereoPipelineInfo;
 
+typedef struct StereoImageViewTrack { VkImageView view; VkImage image; VkFormat format; VkImageViewType view_type; VkImageSubresourceRange range; } StereoImageViewTrack;
+#define MAX_IMAGE_VIEW_TRACKS 8192
+
 typedef struct StereoDevice {
     /* MUST be first: loader reads *(void**)device for dispatch table. */
     VK_LOADER_DATA         loader_data;
@@ -630,6 +633,8 @@ typedef struct StereoDevice {
 #define MAX_UPGRADED_VIEWS     4096
     VkImageView            upgraded_views[MAX_UPGRADED_VIEWS];
     uint32_t               upgraded_view_count;
+    StereoImageViewTrack   image_view_tracks[MAX_IMAGE_VIEW_TRACKS];
+    uint32_t               image_view_track_count;
     /* Per-framebuffer: which render pass (multiview version) was used */
 #define MAX_FB_TRACK           512
     StereoFramebufferTrack fb_tracks[MAX_FB_TRACK];
@@ -819,6 +824,8 @@ VKAPI_ATTR void     VKAPI_CALL stereo_SubmitDebugUtilsMessageEXT(VkInstance, VkD
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo*, const VkAllocationCallbacks*, VkDevice*);
 VKAPI_ATTR void     VKAPI_CALL stereo_DestroyDevice(VkDevice, const VkAllocationCallbacks*);
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL stereo_GetDeviceProcAddr(VkDevice, const char*);
+void stereo_track_image_view(StereoDevice *, VkImageView, const VkImageViewCreateInfo *);
+bool stereo_lookup_image_view(StereoDevice *, VkImageView, StereoImageViewTrack *);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateImageView(VkDevice, const VkImageViewCreateInfo*, const VkAllocationCallbacks*, VkImageView*);
 /* -- framebuffer.c -------------------------------------------------------- */
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateFramebuffer(VkDevice, const VkFramebufferCreateInfo *, const VkAllocationCallbacks *, VkFramebuffer *);

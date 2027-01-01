@@ -82,6 +82,8 @@ stereo_CreateFramebuffer(
             "FB_CREATE_ATTACHMENT i=%u view=%p",
             i,
             (void*)pCreateInfo->pAttachments[i]);
+        StereoImageViewTrack vt;
+        if (stereo_lookup_image_view(sd, pCreateInfo->pAttachments[i], &vt)) STEREO_LOG("IMAGE_FRAMEBUFFER_ATTACHMENT index=%u view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u", i, (void *)(uintptr_t)pCreateInfo->pAttachments[i], (void *)(uintptr_t)vt.image, (unsigned)vt.format, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount);
     }
     if (debug_original == VK_NULL_HANDLE) {
         STEREO_LOG("[FATAL] upstream pCreateInfo->renderPass already NULL!");
@@ -1095,6 +1097,7 @@ stereo_CmdCopyImage(
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdCopyImage)
         return;
+    STEREO_LOG("IMAGE_TRANSFER_WRITE op=copy_image cb=%p src=%p dst=%p regions=%u src_layout=%u dst_layout=%u", (void *)commandBuffer, (void *)(uintptr_t)srcImage, (void *)(uintptr_t)dstImage, regionCount, (unsigned)srcImageLayout, (unsigned)dstImageLayout);
     VkImageCopy *r = NULL;
     uint32_t n = 0;
     if (sd->stereo.enabled && regionCount && pRegions &&
@@ -1139,6 +1142,7 @@ stereo_CmdBlitImage(
     StereoDevice *sd = find_any_device();
     if (!sd || !sd->real.CmdBlitImage)
         return;
+    STEREO_LOG("IMAGE_TRANSFER_WRITE op=blit_image cb=%p src=%p dst=%p regions=%u src_layout=%u dst_layout=%u filter=%u", (void *)commandBuffer, (void *)(uintptr_t)srcImage, (void *)(uintptr_t)dstImage, regionCount, (unsigned)srcImageLayout, (unsigned)dstImageLayout, (unsigned)filter);
     VkImageBlit *r = NULL;
     uint32_t n = 0;
     if (sd->stereo.enabled && regionCount && pRegions &&
@@ -1421,6 +1425,8 @@ stereo_CmdBeginRendering(
         (unsigned)(pRenderingInfo->pDepthAttachment && dr_view_upgraded(sd,pRenderingInfo->pDepthAttachment->imageView)),
         pRenderingInfo->pStencilAttachment ? (void *)(uintptr_t)pRenderingInfo->pStencilAttachment->imageView : NULL,
         (unsigned)(pRenderingInfo->pStencilAttachment && dr_view_upgraded(sd,pRenderingInfo->pStencilAttachment->imageView)));
+    if (pRenderingInfo->pDepthAttachment) { StereoImageViewTrack vt; VkImageView v = pRenderingInfo->pDepthAttachment->imageView; if (stereo_lookup_image_view(sd, v, &vt)) STEREO_LOG("IMAGE_ATTACHMENT_WRITE cb=%p kind=depth view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u load=%u store=%u view_mask=0x%X", (void *)commandBuffer, (void *)(uintptr_t)v, (void *)(uintptr_t)vt.image, (unsigned)vt.format, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount, (unsigned)pRenderingInfo->pDepthAttachment->loadOp, (unsigned)pRenderingInfo->pDepthAttachment->storeOp, modified.viewMask); }
+    if (pRenderingInfo->pStencilAttachment) { StereoImageViewTrack vt; VkImageView v = pRenderingInfo->pStencilAttachment->imageView; if (stereo_lookup_image_view(sd, v, &vt)) STEREO_LOG("IMAGE_ATTACHMENT_WRITE cb=%p kind=stencil view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u load=%u store=%u view_mask=0x%X", (void *)commandBuffer, (void *)(uintptr_t)v, (void *)(uintptr_t)vt.image, (unsigned)vt.format, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount, (unsigned)pRenderingInfo->pStencilAttachment->loadOp, (unsigned)pRenderingInfo->pStencilAttachment->storeOp, modified.viewMask); }
     for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount && pRenderingInfo->pColorAttachments; i++)
     {
         const VkRenderingAttachmentInfo *a = &pRenderingInfo->pColorAttachments[i];
@@ -1430,6 +1436,9 @@ stereo_CmdBeginRendering(
             (unsigned)dr_view_upgraded(sd,a->imageView),
             (void *)(uintptr_t)a->resolveImageView,
             (unsigned)dr_view_upgraded(sd,a->resolveImageView));
+        StereoImageViewTrack vt;
+        if (stereo_lookup_image_view(sd, a->imageView, &vt)) STEREO_LOG("IMAGE_ATTACHMENT_WRITE cb=%p kind=color index=%u view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u load=%u store=%u view_mask=0x%X", (void *)commandBuffer, i, (void *)(uintptr_t)a->imageView, (void *)(uintptr_t)vt.image, (unsigned)vt.format, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount, (unsigned)a->loadOp, (unsigned)a->storeOp, modified.viewMask);
+        if (a->resolveImageView && stereo_lookup_image_view(sd, a->resolveImageView, &vt)) STEREO_LOG("IMAGE_ATTACHMENT_RESOLVE cb=%p kind=color index=%u view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u", (void *)commandBuffer, i, (void *)(uintptr_t)a->resolveImageView, (void *)(uintptr_t)vt.image, (unsigned)vt.format, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount);
     }
     //STEREO_LOG(
     //    "BEGIN_RENDERING viewMask=0x%x layerCount=%u colors=%u flags=0x%x",
@@ -2249,6 +2258,11 @@ stereo_UpdateDescriptorSets(
                 w->dstBinding,
                 (void *)(uintptr_t)view,
                 upgraded);
+            StereoImageViewTrack vt;
+            if (stereo_lookup_image_view(sd, view, &vt))
+                STEREO_LOG("DESC_IMAGE_RESOLVE set=%p binding=%u element=%u view=%p image=%p format=%u view_type=%u aspect=0x%X mip=%u+%u layer=%u+%u layout=%u descriptor_type=%u", (void *)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement + j, (void *)(uintptr_t)view, (void *)(uintptr_t)vt.image, (unsigned)vt.format, (unsigned)vt.view_type, vt.range.aspectMask, vt.range.baseMipLevel, vt.range.levelCount, vt.range.baseArrayLayer, vt.range.layerCount, w->pImageInfo[j].imageLayout, w->descriptorType);
+            else
+                STEREO_LOG("DESC_IMAGE_UNRESOLVED set=%p binding=%u element=%u view=%p layout=%u descriptor_type=%u", (void *)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement + j, (void *)(uintptr_t)view, w->pImageInfo[j].imageLayout, w->descriptorType);
             if (upgraded)
             {
                 STEREO_LOG(

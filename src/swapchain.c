@@ -1309,6 +1309,7 @@ stereo_DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks 
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd)
         return;
+    for (uint32_t i = 0; i < sd->image_view_track_count; i++) if (sd->image_view_tracks[i].view == imageView) { uint32_t last = --sd->image_view_track_count; if (i != last) sd->image_view_tracks[i] = sd->image_view_tracks[last]; break; }
     if (image != VK_NULL_HANDLE)
     {
         stereo_mutex_lock(&sd->lock);
@@ -1575,6 +1576,27 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
     return res;
 }
 
+void stereo_track_image_view(StereoDevice *sd, VkImageView view, const VkImageViewCreateInfo *ci)
+{
+    if (!sd || !view || !ci) return;
+    uint32_t i;
+    for (i = 0; i < sd->image_view_track_count; i++) if (sd->image_view_tracks[i].view == view) break;
+    if (i == sd->image_view_track_count) { if (i >= MAX_IMAGE_VIEW_TRACKS) return; sd->image_view_track_count++; }
+    sd->image_view_tracks[i].view = view;
+    sd->image_view_tracks[i].image = ci->image;
+    sd->image_view_tracks[i].format = ci->format;
+    sd->image_view_tracks[i].view_type = ci->viewType;
+    sd->image_view_tracks[i].range = ci->subresourceRange;
+    STEREO_LOG("IMAGE_VIEW_TRACK view=%p image=%p format=%u view_type=%u aspect=0x%X mip=%u+%u layer=%u+%u", (void *)(uintptr_t)view, (void *)(uintptr_t)ci->image, (unsigned)ci->format, (unsigned)ci->viewType, ci->subresourceRange.aspectMask, ci->subresourceRange.baseMipLevel, ci->subresourceRange.levelCount, ci->subresourceRange.baseArrayLayer, ci->subresourceRange.layerCount);
+}
+
+bool stereo_lookup_image_view(StereoDevice *sd, VkImageView view, StereoImageViewTrack *out)
+{
+    if (!sd || !view) return false;
+    for (uint32_t i = 0; i < sd->image_view_track_count; i++) if (sd->image_view_tracks[i].view == view) { if (out) *out = sd->image_view_tracks[i]; return true; }
+    return false;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL
 stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo,
                        const VkAllocationCallbacks *pAllocator, VkImageView *pView)
@@ -1600,14 +1622,15 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
             "VIEW_SKIP cube-compatible viewType=%u layers=%u",
             pCreateInfo->viewType,
             pCreateInfo->subresourceRange.layerCount);
-        return sd->real.CreateImageView(
-            sd->real_device,
-            pCreateInfo,
-            pAllocator,
-            pView);
+        VkResult r = sd->real.CreateImageView(sd->real_device, pCreateInfo, pAllocator, pView);
+        if (r == VK_SUCCESS) stereo_track_image_view(sd, *pView, pCreateInfo);
+        return r;
     }
-    if (!sd->stereo.multiview)
-        return sd->real.CreateImageView(sd->real_device, pCreateInfo, pAllocator, pView);
+    if (!sd->stereo.multiview) {
+        VkResult r = sd->real.CreateImageView(sd->real_device, pCreateInfo, pAllocator, pView);
+        if (r == VK_SUCCESS) stereo_track_image_view(sd, *pView, pCreateInfo);
+        return r;
+    }
     bool needs_upgrade = false;
     bool swapchain_match = false;
     bool depth_match = false;
@@ -1690,6 +1713,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
             pAllocator,
             pView);
         STEREO_LOG("RETURN real CreateImageView result=%d", r);
+        if (r == VK_SUCCESS) stereo_track_image_view(sd, *pView, pCreateInfo);
         STEREO_LOG(
             "IV_EXIT passthrough result=%d view=%p",
             r,
@@ -1752,6 +1776,7 @@ stereo_CreateImageView(VkDevice device, const VkImageViewCreateInfo *pCreateInfo
         (_r == VK_SUCCESS) ? (void *)(uintptr_t)*pView : NULL);
     if (_r == VK_SUCCESS)
     {
+        stereo_track_image_view(sd, *pView, &upgraded);
         STEREO_LOG(
             "VIEW_CREATED view=%p image=%p type=%u layers=%u",
             (void *)(uintptr_t)*pView,
