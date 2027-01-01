@@ -1309,7 +1309,6 @@ stereo_DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks 
     StereoDevice *sd = stereo_device_from_handle(device);
     if (!sd)
         return;
-    for (uint32_t i = 0; i < sd->image_view_track_count; i++) if (sd->image_view_tracks[i].view == imageView) { uint32_t last = --sd->image_view_track_count; if (i != last) sd->image_view_tracks[i] = sd->image_view_tracks[last]; break; }
     if (image != VK_NULL_HANDLE)
     {
         stereo_mutex_lock(&sd->lock);
@@ -1868,6 +1867,7 @@ stereo_DestroyImageView(
     //    "[VIEW DESTROY MISS] view=%p count=%u",
     //    imageView,
     //    sd->upgraded_view_count);
+    for (uint32_t i = 0; i < sd->image_view_track_count; i++) if (sd->image_view_tracks[i].view == imageView) { uint32_t last = --sd->image_view_track_count; if (i != last) sd->image_view_tracks[i] = sd->image_view_tracks[last]; break; }
     sd->real.DestroyImageView(
         sd->real_device,
         imageView,
