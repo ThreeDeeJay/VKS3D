@@ -392,6 +392,8 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_GetDescriptorSetLayoutSizeEXT);
     GDPA_WRAP("vkGetDescriptorSetLayoutBindingOffsetEXT",
               stereo_GetDescriptorSetLayoutBindingOffsetEXT);
+    if (!strcmp(pName, "vkCmdBindDescriptorBuffersEXT") || !strcmp(pName, "vkCmdSetDescriptorBufferOffsetsEXT"))
+        STEREO_LOG("DESCRIPTOR_BUFFER_GDPA name=%s device=%p",pName,(void*)(uintptr_t)device);
     GDPA_WRAP("vkCmdBindDescriptorBuffersEXT",
               stereo_CmdBindDescriptorBuffersEXT);
     GDPA_WRAP("vkCmdSetDescriptorBufferOffsetsEXT",

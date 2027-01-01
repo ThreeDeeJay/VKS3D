@@ -2559,10 +2559,11 @@ stereo_GetDescriptorSetLayoutBindingOffsetEXT(VkDevice device,VkDescriptorSetLay
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer,uint32_t bufferCount,const VkDescriptorBufferBindingInfoEXT *pBindingInfos)
 {
+    STEREO_LOG("DESCRIPTOR_BUFFER_BIND_CALL cb=%p count=%u infos=%p",(void*)commandBuffer,bufferCount,(const void*)pBindingInfos);
     StereoDevice *sd=find_any_device();
-    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_BIND_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
     PFN_vkCmdBindDescriptorBuffersEXT real=(PFN_vkCmdBindDescriptorBuffersEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorBuffersEXT");
-    if(!real)return;
+    if(!real){STEREO_LOG("DESCRIPTOR_BUFFER_BIND_NO_REAL cb=%p",(void*)commandBuffer);return;}
     for(uint32_t i=0;i<bufferCount&&pBindingInfos;i++)STEREO_LOG("DESCRIPTOR_BUFFER_BIND cb=%p index=%u address=0x%llx usage=0x%X",(void*)commandBuffer,i,(unsigned long long)pBindingInfos[i].address,pBindingInfos[i].usage);
         real(commandBuffer,bufferCount,pBindingInfos);
 }
@@ -2570,10 +2571,11 @@ stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer,uint32_t buffer
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer,VkPipelineBindPoint pipelineBindPoint,VkPipelineLayout layout,uint32_t firstSet,uint32_t setCount,const uint32_t *pBufferIndices,const VkDeviceSize *pOffsets)
 {
+    STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET_CALL cb=%p bind_point=%u layout=%p first_set=%u set_count=%u indices=%p offsets=%p",(void*)commandBuffer,(unsigned)pipelineBindPoint,(void*)(uintptr_t)layout,firstSet,setCount,(const void*)pBufferIndices,(const void*)pOffsets);
     StereoDevice *sd=find_any_device();
-    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
     PFN_vkCmdSetDescriptorBufferOffsetsEXT real=(PFN_vkCmdSetDescriptorBufferOffsetsEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdSetDescriptorBufferOffsetsEXT");
-    if(!real)return;
+    if(!real){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET_NO_REAL cb=%p",(void*)commandBuffer);return;}
     for(uint32_t i=0;i<setCount&&pBufferIndices&&pOffsets;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET cb=%p bind_point=%u layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)pipelineBindPoint,(void*)(uintptr_t)layout,firstSet+i,pBufferIndices[i],(unsigned long long)pOffsets[i]);
         real(commandBuffer,pipelineBindPoint,layout,firstSet,setCount,pBufferIndices,pOffsets);
 }
