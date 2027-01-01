@@ -2513,6 +2513,72 @@ stereo_CmdBindDescriptorSets(
 }
 
 VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorEXT(VkDevice device,const VkDescriptorGetInfoEXT *pDescriptorInfo,size_t dataSize,void *pDescriptor)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    PFN_vkGetDescriptorEXT real=(PFN_vkGetDescriptorEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkGetDescriptorEXT");
+    if(!real)return;
+    VkImageView view=VK_NULL_HANDLE;
+    VkSampler sampler=VK_NULL_HANDLE;
+    VkImageLayout image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
+    if(pDescriptorInfo){
+        if(pDescriptorInfo->type==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&pDescriptorInfo->data.pCombinedImageSampler){view=pDescriptorInfo->data.pCombinedImageSampler->imageView;sampler=pDescriptorInfo->data.pCombinedImageSampler->sampler;image_layout=pDescriptorInfo->data.pCombinedImageSampler->imageLayout;}
+        else if(pDescriptorInfo->type==VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE&&pDescriptorInfo->data.pSampledImage){view=pDescriptorInfo->data.pSampledImage->imageView;image_layout=pDescriptorInfo->data.pSampledImage->imageLayout;}
+        else if(pDescriptorInfo->type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE&&pDescriptorInfo->data.pStorageImage){view=pDescriptorInfo->data.pStorageImage->imageView;image_layout=pDescriptorInfo->data.pStorageImage->imageLayout;}
+        else if(pDescriptorInfo->type==VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT&&pDescriptorInfo->data.pInputAttachmentImage){view=pDescriptorInfo->data.pInputAttachmentImage->imageView;image_layout=pDescriptorInfo->data.pInputAttachmentImage->imageLayout;}
+    }
+    StereoImageViewTrack vt;
+    if(view&&stereo_lookup_image_view(sd,view,&vt))STEREO_LOG("DESCRIPTOR_BUFFER_ENCODE type=%u size=%llu out=%p view=%p image=%p format=%u view_type=%u aspect=0x%X mip=%u+%u layer=%u+%u sampler=%p layout=%u",pDescriptorInfo?(unsigned)pDescriptorInfo->type:0,(unsigned long long)dataSize,pDescriptor,(void*)(uintptr_t)view,(void*)(uintptr_t)vt.image,(unsigned)vt.format,(unsigned)vt.view_type,vt.range.aspectMask,vt.range.baseMipLevel,vt.range.levelCount,vt.range.baseArrayLayer,vt.range.layerCount,(void*)(uintptr_t)sampler,(unsigned)image_layout);
+    else STEREO_LOG("DESCRIPTOR_BUFFER_ENCODE type=%u size=%llu out=%p view=%p sampler=%p layout=%u",pDescriptorInfo?(unsigned)pDescriptorInfo->type:0,(unsigned long long)dataSize,pDescriptor,(void*)(uintptr_t)view,(void*)(uintptr_t)sampler,(unsigned)image_layout);
+    real(sd->real_device,pDescriptorInfo,dataSize,pDescriptor);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorSetLayoutSizeEXT(VkDevice device,VkDescriptorSetLayout layout,VkDeviceSize *pLayoutSize)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    PFN_vkGetDescriptorSetLayoutSizeEXT real=(PFN_vkGetDescriptorSetLayoutSizeEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkGetDescriptorSetLayoutSizeEXT");
+    if(!real)return;
+    real(sd->real_device,layout,pLayoutSize);
+    STEREO_LOG("DESCRIPTOR_LAYOUT_SIZE layout=%p size=%llu",(void*)(uintptr_t)layout,(unsigned long long)(pLayoutSize?*pLayoutSize:0));
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_GetDescriptorSetLayoutBindingOffsetEXT(VkDevice device,VkDescriptorSetLayout layout,uint32_t binding,VkDeviceSize *pOffset)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    PFN_vkGetDescriptorSetLayoutBindingOffsetEXT real=(PFN_vkGetDescriptorSetLayoutBindingOffsetEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkGetDescriptorSetLayoutBindingOffsetEXT");
+    if(!real)return;
+    real(sd->real_device,layout,binding,pOffset);
+    STEREO_LOG("DESCRIPTOR_LAYOUT_BINDING layout=%p binding=%u offset=%llu",(void*)(uintptr_t)layout,binding,(unsigned long long)(pOffset?*pOffset:0));
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer,uint32_t bufferCount,const VkDescriptorBufferBindingInfoEXT *pBindingInfos)
+{
+    StereoDevice *sd=find_any_device();
+    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    PFN_vkCmdBindDescriptorBuffersEXT real=(PFN_vkCmdBindDescriptorBuffersEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorBuffersEXT");
+    if(!real)return;
+    for(uint32_t i=0;i<bufferCount&&pBindingInfos;i++)STEREO_LOG("DESCRIPTOR_BUFFER_BIND cb=%p index=%u address=0x%llx usage=0x%X",(void*)commandBuffer,i,(unsigned long long)pBindingInfos[i].address,pBindingInfos[i].usage);
+        real(commandBuffer,bufferCount,pBindingInfos);
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer,VkPipelineBindPoint pipelineBindPoint,VkPipelineLayout layout,uint32_t firstSet,uint32_t setCount,const uint32_t *pBufferIndices,const VkDeviceSize *pOffsets)
+{
+    StereoDevice *sd=find_any_device();
+    if(!sd||!sd->real.GetDeviceProcAddr)return;
+    PFN_vkCmdSetDescriptorBufferOffsetsEXT real=(PFN_vkCmdSetDescriptorBufferOffsetsEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdSetDescriptorBufferOffsetsEXT");
+    if(!real)return;
+    for(uint32_t i=0;i<setCount&&pBufferIndices&&pOffsets;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET cb=%p bind_point=%u layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)pipelineBindPoint,(void*)(uintptr_t)layout,firstSet+i,pBufferIndices[i],(unsigned long long)pOffsets[i]);
+        real(commandBuffer,pipelineBindPoint,layout,firstSet,setCount,pBufferIndices,pOffsets);
+}
+
+VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindShadersEXT(
     VkCommandBuffer commandBuffer,
     uint32_t stageCount,
