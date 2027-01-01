@@ -908,6 +908,9 @@ VKAPI_ATTR void     VKAPI_CALL stereo_GetDescriptorSetLayoutSizeEXT(VkDevice dev
 VKAPI_ATTR void     VKAPI_CALL stereo_GetDescriptorSetLayoutBindingOffsetEXT(VkDevice device, VkDescriptorSetLayout layout, uint32_t binding, VkDeviceSize *pOffset);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer, uint32_t bufferCount, const VkDescriptorBufferBindingInfoEXT *pBindingInfos);
 VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer, VkPipelineBindPoint pipelineBindPoint, VkPipelineLayout layout, uint32_t firstSet, uint32_t setCount, const uint32_t *pBufferIndices, const VkDeviceSize *pOffsets);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdBindDescriptorSets2(VkCommandBuffer commandBuffer, const void *pBindDescriptorSetsInfo);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdSetDescriptorBufferOffsets2EXT(VkCommandBuffer commandBuffer, const void *pSetDescriptorBufferOffsetsInfo);
+VKAPI_ATTR void     VKAPI_CALL stereo_CmdBindDescriptorBufferEmbeddedSamplers2EXT(VkCommandBuffer commandBuffer, const void *pBindDescriptorBufferEmbeddedSamplersInfo);
 
 /* shader.c */
 StereoPipelineInfo *

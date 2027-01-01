@@ -2580,6 +2580,70 @@ stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer,VkPipeline
         real(commandBuffer,pipelineBindPoint,layout,firstSet,setCount,pBufferIndices,pOffsets);
 }
 
+typedef struct Vks3dBindDescriptorSetsInfoMirror {
+    VkStructureType sType;
+    const void *pNext;
+    VkShaderStageFlags stageFlags;
+    VkPipelineLayout layout;
+    uint32_t firstSet;
+    uint32_t descriptorSetCount;
+    const VkDescriptorSet *pDescriptorSets;
+    uint32_t dynamicOffsetCount;
+    const uint32_t *pDynamicOffsets;
+} Vks3dBindDescriptorSetsInfoMirror;
+typedef struct Vks3dSetDescriptorBufferOffsetsInfoMirror {
+    VkStructureType sType;
+    const void *pNext;
+    VkShaderStageFlags stageFlags;
+    VkPipelineLayout layout;
+    uint32_t firstSet;
+    uint32_t setCount;
+    const uint32_t *pBufferIndices;
+    const VkDeviceSize *pOffsets;
+} Vks3dSetDescriptorBufferOffsetsInfoMirror;
+typedef struct Vks3dBindDescriptorBufferEmbeddedSamplersInfoMirror {
+    VkStructureType sType;
+    const void *pNext;
+    VkShaderStageFlags stageFlags;
+    VkPipelineLayout layout;
+    uint32_t set;
+} Vks3dBindDescriptorBufferEmbeddedSamplersInfoMirror;
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorSets2(VkCommandBuffer commandBuffer,const void *pBindDescriptorSetsInfo)
+{
+    const Vks3dBindDescriptorSetsInfoMirror *info=(const Vks3dBindDescriptorSetsInfoMirror*)pBindDescriptorSetsInfo;
+    STEREO_LOG("DESCRIPTOR_SETS2_CALL cb=%p info=%p sType=%u stages=0x%X layout=%p first_set=%u set_count=%u sets=%p dynamic_count=%u dynamic_offsets=%p",(void*)commandBuffer,pBindDescriptorSetsInfo,info?(unsigned)info->sType:0,info?(unsigned)info->stageFlags:0,info?(void*)(uintptr_t)info->layout:NULL,info?info->firstSet:0,info?info->descriptorSetCount:0,info?(const void*)info->pDescriptorSets:NULL,info?info->dynamicOffsetCount:0,info?(const void*)info->pDynamicOffsets:NULL);
+    StereoDevice *sd=find_any_device();
+    if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_SETS2_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
+    PFN_vkVoidFunction fp=sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorSets2KHR");
+    if(!fp)fp=sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorSets2");
+    if(!fp){STEREO_LOG("DESCRIPTOR_SETS2_NO_REAL cb=%p",(void*)commandBuffer);return;}
+    ((void (VKAPI_PTR *)(VkCommandBuffer,const void*))fp)(commandBuffer,pBindDescriptorSetsInfo);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdSetDescriptorBufferOffsets2EXT(VkCommandBuffer commandBuffer,const void *pSetDescriptorBufferOffsetsInfo)
+{
+    const Vks3dSetDescriptorBufferOffsetsInfoMirror *info=(const Vks3dSetDescriptorBufferOffsetsInfoMirror*)pSetDescriptorBufferOffsetsInfo;
+    STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2_CALL cb=%p info=%p sType=%u stages=0x%X layout=%p first_set=%u set_count=%u indices=%p offsets=%p",(void*)commandBuffer,pSetDescriptorBufferOffsetsInfo,info?(unsigned)info->sType:0,info?(unsigned)info->stageFlags:0,info?(void*)(uintptr_t)info->layout:NULL,info?info->firstSet:0,info?info->setCount:0,info?(const void*)info->pBufferIndices:NULL,info?(const void*)info->pOffsets:NULL);
+    StereoDevice *sd=find_any_device();
+    if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
+    PFN_vkVoidFunction fp=sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdSetDescriptorBufferOffsets2EXT");
+    if(!fp){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2_NO_REAL cb=%p",(void*)commandBuffer);return;}
+    if(info&&info->pBufferIndices&&info->pOffsets)for(uint32_t i=0;i<info->setCount;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2 cb=%p stages=0x%X layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)info->stageFlags,(void*)(uintptr_t)info->layout,info->firstSet+i,info->pBufferIndices[i],(unsigned long long)info->pOffsets[i]);
+    ((void (VKAPI_PTR *)(VkCommandBuffer,const void*))fp)(commandBuffer,pSetDescriptorBufferOffsetsInfo);
+}
+VKAPI_ATTR void VKAPI_CALL
+stereo_CmdBindDescriptorBufferEmbeddedSamplers2EXT(VkCommandBuffer commandBuffer,const void *pBindDescriptorBufferEmbeddedSamplersInfo)
+{
+    const Vks3dBindDescriptorBufferEmbeddedSamplersInfoMirror *info=(const Vks3dBindDescriptorBufferEmbeddedSamplersInfoMirror*)pBindDescriptorBufferEmbeddedSamplersInfo;
+    STEREO_LOG("DESCRIPTOR_BUFFER_EMBEDDED2_CALL cb=%p info=%p sType=%u stages=0x%X layout=%p set=%u",(void*)commandBuffer,pBindDescriptorBufferEmbeddedSamplersInfo,info?(unsigned)info->sType:0,info?(unsigned)info->stageFlags:0,info?(void*)(uintptr_t)info->layout:NULL,info?info->set:0);
+    StereoDevice *sd=find_any_device();
+    if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_EMBEDDED2_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
+    PFN_vkVoidFunction fp=sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorBufferEmbeddedSamplers2EXT");
+    if(!fp){STEREO_LOG("DESCRIPTOR_BUFFER_EMBEDDED2_NO_REAL cb=%p",(void*)commandBuffer);return;}
+    ((void (VKAPI_PTR *)(VkCommandBuffer,const void*))fp)(commandBuffer,pBindDescriptorBufferEmbeddedSamplersInfo);
+}
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdBindShadersEXT(
     VkCommandBuffer commandBuffer,

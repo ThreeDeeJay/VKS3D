@@ -398,6 +398,14 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdBindDescriptorBuffersEXT);
     GDPA_WRAP("vkCmdSetDescriptorBufferOffsetsEXT",
               stereo_CmdSetDescriptorBufferOffsetsEXT);
+    GDPA_WRAP("vkCmdBindDescriptorSets2",
+              stereo_CmdBindDescriptorSets2);
+    GDPA_WRAP("vkCmdBindDescriptorSets2KHR",
+              stereo_CmdBindDescriptorSets2);
+    GDPA_WRAP("vkCmdSetDescriptorBufferOffsets2EXT",
+              stereo_CmdSetDescriptorBufferOffsets2EXT);
+    GDPA_WRAP("vkCmdBindDescriptorBufferEmbeddedSamplers2EXT",
+              stereo_CmdBindDescriptorBufferEmbeddedSamplers2EXT);
     GDPA_WRAP("vkCreateRenderPass",
               stereo_CreateRenderPass);
 #ifdef VK_KHR_create_renderpass2
