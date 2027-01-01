@@ -709,6 +709,15 @@ typedef struct StereoDevice {
         uint32_t active_view_mask;
         VkImageView active_depth_view;
         uint32_t active_rendering;
+        uint32_t descriptor_state_initialized;
+        uint32_t descriptor_buffer_count;
+        VkDeviceAddress descriptor_buffer_address[8];
+        VkBufferUsageFlags descriptor_buffer_usage[8];
+        uint32_t descriptor_set_valid[32];
+        uint32_t descriptor_set_buffer_index[32];
+        VkDeviceSize descriptor_set_offset[32];
+        VkPipelineLayout descriptor_layout;
+        VkShaderStageFlags descriptor_stage_flags;
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];

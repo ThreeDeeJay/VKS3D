@@ -827,6 +827,7 @@ stereo_CmdBeginRenderPass(
         if (!cb_found && sd->cb_track_count < MAX_CB_TRACK)
         {
             uint32_t idx = sd->cb_track_count++;
+            memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
             sd->cb_track[idx].cb = commandBuffer;
             sd->cb_track[idx].render_pass = modified.renderPass;
             sd->cb_track[idx].framebuffer = modified.framebuffer;
@@ -1326,12 +1327,29 @@ remember_active_view_mask(StereoDevice *sd,VkCommandBuffer cb,uint32_t view_mask
         return;
     CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
     uint32_t idx = sd->cb_track_count++;
+    memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
     sd->cb_track[idx].cb = cb;
     sd->cb_track[idx].pipeline = VK_NULL_HANDLE;
     sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
     sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
     sd->cb_track[idx].subpass = 0;
     sd->cb_track[idx].active_view_mask = view_mask;
+}
+
+static uint32_t
+ensure_descriptor_cb_track(StereoDevice *sd,VkCommandBuffer cb)
+{
+    for(uint32_t i=0;i<sd->cb_track_count;i++)if(sd->cb_track[i].cb==cb){if(!sd->cb_track[i].descriptor_state_initialized){sd->cb_track[i].descriptor_state_initialized=1;sd->cb_track[i].descriptor_buffer_count=0;sd->cb_track[i].descriptor_layout=VK_NULL_HANDLE;sd->cb_track[i].descriptor_stage_flags=0;memset(sd->cb_track[i].descriptor_set_valid,0,sizeof(sd->cb_track[i].descriptor_set_valid));}return i;}
+        if(sd->cb_track_count>=MAX_CB_TRACK)return UINT32_MAX;
+    uint32_t i=sd->cb_track_count++;memset(&sd->cb_track[i],0,sizeof(sd->cb_track[i]));sd->cb_track[i].cb=cb;sd->cb_track[i].pipeline=VK_NULL_HANDLE;sd->cb_track[i].render_pass=VK_NULL_HANDLE;sd->cb_track[i].framebuffer=VK_NULL_HANDLE;sd->cb_track[i].descriptor_state_initialized=1;return i;
+}
+
+static void
+log_descriptor_draw_state(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,const char *type)
+{
+    uint32_t i=ensure_descriptor_cb_track(sd,cb);if(i==UINT32_MAX)return;
+    STEREO_LOG("DESCRIPTOR_DRAW_STATE type=%s cb=%p pipe=%p layout=%p stages=0x%X buffer_count=%u",type,(void*)cb,(void*)(uintptr_t)pipe,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,(unsigned)sd->cb_track[i].descriptor_stage_flags,sd->cb_track[i].descriptor_buffer_count);
+    for(uint32_t set=0;set<32;set++)if(sd->cb_track[i].descriptor_set_valid[set]){uint32_t bi=sd->cb_track[i].descriptor_set_buffer_index[set];STEREO_LOG("DESCRIPTOR_DRAW_SET type=%s cb=%p pipe=%p layout=%p set=%u buffer_index=%u address=0x%llx usage=0x%X offset=%llu",type,(void*)cb,(void*)(uintptr_t)pipe,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,set,bi,(unsigned long long)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_address[bi]:0),(unsigned)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_usage[bi]:0),(unsigned long long)sd->cb_track[i].descriptor_set_offset[set]);}
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -1921,6 +1939,7 @@ stereo_CmdDrawIndexed(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_descriptor_draw_state(sd,commandBuffer,pipe,"INDEXED");
     log_depth_draw(sd,commandBuffer,pipe,"INDEXED",indexCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
@@ -2004,6 +2023,7 @@ stereo_CmdDraw(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_descriptor_draw_state(sd,commandBuffer,pipe,"DIRECT");
     log_depth_draw(sd,commandBuffer,pipe,"DIRECT",vertexCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
@@ -2564,6 +2584,7 @@ stereo_CmdBindDescriptorBuffersEXT(VkCommandBuffer commandBuffer,uint32_t buffer
     if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_BIND_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
     PFN_vkCmdBindDescriptorBuffersEXT real=(PFN_vkCmdBindDescriptorBuffersEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdBindDescriptorBuffersEXT");
     if(!real){STEREO_LOG("DESCRIPTOR_BUFFER_BIND_NO_REAL cb=%p",(void*)commandBuffer);return;}
+    uint32_t ti=ensure_descriptor_cb_track(sd,commandBuffer);if(ti!=UINT32_MAX){sd->cb_track[ti].descriptor_buffer_count=bufferCount<8?bufferCount:8;for(uint32_t i=0;i<bufferCount&&i<8&&pBindingInfos;i++){sd->cb_track[ti].descriptor_buffer_address[i]=pBindingInfos[i].address;sd->cb_track[ti].descriptor_buffer_usage[i]=pBindingInfos[i].usage;}}
     for(uint32_t i=0;i<bufferCount&&pBindingInfos;i++)STEREO_LOG("DESCRIPTOR_BUFFER_BIND cb=%p index=%u address=0x%llx usage=0x%X",(void*)commandBuffer,i,(unsigned long long)pBindingInfos[i].address,pBindingInfos[i].usage);
         real(commandBuffer,bufferCount,pBindingInfos);
 }
@@ -2576,6 +2597,7 @@ stereo_CmdSetDescriptorBufferOffsetsEXT(VkCommandBuffer commandBuffer,VkPipeline
     if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
     PFN_vkCmdSetDescriptorBufferOffsetsEXT real=(PFN_vkCmdSetDescriptorBufferOffsetsEXT)sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdSetDescriptorBufferOffsetsEXT");
     if(!real){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET_NO_REAL cb=%p",(void*)commandBuffer);return;}
+    uint32_t ti=ensure_descriptor_cb_track(sd,commandBuffer);if(ti!=UINT32_MAX){sd->cb_track[ti].descriptor_layout=layout;sd->cb_track[ti].descriptor_stage_flags=0;for(uint32_t i=0;i<setCount&&firstSet+i<32&&pBufferIndices&&pOffsets;i++){sd->cb_track[ti].descriptor_set_valid[firstSet+i]=1;sd->cb_track[ti].descriptor_set_buffer_index[firstSet+i]=pBufferIndices[i];sd->cb_track[ti].descriptor_set_offset[firstSet+i]=pOffsets[i];}}
     for(uint32_t i=0;i<setCount&&pBufferIndices&&pOffsets;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET cb=%p bind_point=%u layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)pipelineBindPoint,(void*)(uintptr_t)layout,firstSet+i,pBufferIndices[i],(unsigned long long)pOffsets[i]);
         real(commandBuffer,pipelineBindPoint,layout,firstSet,setCount,pBufferIndices,pOffsets);
 }
@@ -2629,7 +2651,7 @@ stereo_CmdSetDescriptorBufferOffsets2EXT(VkCommandBuffer commandBuffer,const voi
     if(!sd||!sd->real.GetDeviceProcAddr){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2_NO_DEVICE cb=%p",(void*)commandBuffer);return;}
     PFN_vkVoidFunction fp=sd->real.GetDeviceProcAddr(sd->real_device,"vkCmdSetDescriptorBufferOffsets2EXT");
     if(!fp){STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2_NO_REAL cb=%p",(void*)commandBuffer);return;}
-    if(info&&info->pBufferIndices&&info->pOffsets)for(uint32_t i=0;i<info->setCount;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2 cb=%p stages=0x%X layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)info->stageFlags,(void*)(uintptr_t)info->layout,info->firstSet+i,info->pBufferIndices[i],(unsigned long long)info->pOffsets[i]);
+    if(info&&info->pBufferIndices&&info->pOffsets){uint32_t ti=ensure_descriptor_cb_track(sd,commandBuffer);if(ti!=UINT32_MAX){sd->cb_track[ti].descriptor_layout=info->layout;sd->cb_track[ti].descriptor_stage_flags=info->stageFlags;for(uint32_t i=0;i<info->setCount&&info->firstSet+i<32;i++){sd->cb_track[ti].descriptor_set_valid[info->firstSet+i]=1;sd->cb_track[ti].descriptor_set_buffer_index[info->firstSet+i]=info->pBufferIndices[i];sd->cb_track[ti].descriptor_set_offset[info->firstSet+i]=info->pOffsets[i];}}for(uint32_t i=0;i<info->setCount;i++)STEREO_LOG("DESCRIPTOR_BUFFER_OFFSET2 cb=%p stages=0x%X layout=%p set=%u buffer_index=%u offset=%llu",(void*)commandBuffer,(unsigned)info->stageFlags,(void*)(uintptr_t)info->layout,info->firstSet+i,info->pBufferIndices[i],(unsigned long long)info->pOffsets[i]);}
     ((void (VKAPI_PTR *)(VkCommandBuffer,const void*))fp)(commandBuffer,pSetDescriptorBufferOffsetsInfo);
 }
 VKAPI_ATTR void VKAPI_CALL
