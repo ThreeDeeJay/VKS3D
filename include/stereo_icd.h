@@ -707,6 +707,8 @@ typedef struct StereoDevice {
         VkRenderPass render_pass;
         VkFramebuffer framebuffer;
         uint32_t active_view_mask;
+        VkImageView active_depth_view;
+        uint32_t active_rendering;
     } cb_track[MAX_CB_TRACK];
     uint32_t cb_track_count;
     VkImage upgraded_images[MAX_UPGRADED_VIEWS];

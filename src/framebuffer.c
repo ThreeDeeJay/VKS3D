@@ -1452,6 +1452,15 @@ stereo_CmdBeginRendering(
     //    modified.viewMask,
     //    modified.layerCount);
     remember_active_view_mask(sd, commandBuffer, modified.viewMask);
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            sd->cb_track[i].active_depth_view = pRenderingInfo->pDepthAttachment ? pRenderingInfo->pDepthAttachment->imageView : VK_NULL_HANDLE;
+            sd->cb_track[i].active_rendering = 1;
+            break;
+        }
+    }
     sd->real.CmdBeginRendering(
         commandBuffer,
         &modified);
@@ -1486,6 +1495,15 @@ stereo_CmdEndRendering(
     //    "END_RENDERING FORWARD real=%p",
     //    sd->real.CmdEndRendering);
     remember_active_view_mask(sd, commandBuffer, 0);
+    for (uint32_t i = 0; i < sd->cb_track_count; i++)
+    {
+        if (sd->cb_track[i].cb == commandBuffer)
+        {
+            sd->cb_track[i].active_depth_view = VK_NULL_HANDLE;
+            sd->cb_track[i].active_rendering = 0;
+            break;
+        }
+    }
     sd->real.CmdEndRendering(commandBuffer);
 }
 
@@ -1844,6 +1862,35 @@ stereo_CmdTraceRaysKHR(
     STEREO_LOG("RT_TRACE_END");
 }
 
+static void log_depth_draw(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,const char *type,uint32_t count)
+{
+    if(!sd)return;
+    VkImageView view=VK_NULL_HANDLE;
+    uint32_t view_mask=0;
+    uint32_t active=0;
+    for(uint32_t i=0;i<sd->cb_track_count;i++)
+    {
+        if(sd->cb_track[i].cb==cb)
+        {
+            view=sd->cb_track[i].active_depth_view;
+            view_mask=sd->cb_track[i].active_view_mask;
+            active=sd->cb_track[i].active_rendering;
+            break;
+        }
+    }
+    if(!active||!view)return;
+    StereoPipelineInfo *info=find_pipeline_info(sd,pipe);
+    StereoImageViewTrack vt;
+    if(stereo_lookup_image_view(sd,view,&vt))
+    {
+        STEREO_LOG("DEPTH_DRAW type=%s cb=%p pipe=%p view=%p image=%p format=%u aspect=0x%X mip=%u+%u layer=%u+%u view_mask=0x%X known=%u vs_hash=%016llx gs_hash=%016llx depth_test=%u pipeline_depth_write=%u depth_compare=%u patched_vs=%u patched_gs=%u patched_fs=%u count=%u",type,(void*)cb,(void*)pipe,(void*)(uintptr_t)view,(void*)(uintptr_t)vt.image,(unsigned)vt.format,vt.range.aspectMask,vt.range.baseMipLevel,vt.range.levelCount,vt.range.baseArrayLayer,vt.range.layerCount,view_mask,info!=NULL,(unsigned long long)(info?info->vs_hash:0),(unsigned long long)(info?info->gs_hash:0),info?info->depth_test_enable:0,info?info->depth_write_enable:0,info?info->depth_compare_op:0,info?info->patched_vs:0,info?info->patched_gs:0,info?info->patched_fs:0,count);
+    }
+    else
+    {
+        STEREO_LOG("DEPTH_DRAW type=%s cb=%p pipe=%p view=%p image_view_untracked=1 view_mask=0x%X known=%u count=%u",type,(void*)cb,(void*)pipe,(void*)(uintptr_t)view,view_mask,info!=NULL,count);
+    }
+}
+
 VKAPI_ATTR void VKAPI_CALL
 stereo_CmdDrawIndexed(
     VkCommandBuffer commandBuffer,
@@ -1874,6 +1921,7 @@ stereo_CmdDrawIndexed(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_depth_draw(sd,commandBuffer,pipe,"INDEXED",indexCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
     {
@@ -1956,6 +2004,7 @@ stereo_CmdDraw(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_depth_draw(sd,commandBuffer,pipe,"DIRECT",vertexCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
     {
@@ -2029,6 +2078,7 @@ stereo_CmdDrawIndirect(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_depth_draw(sd,commandBuffer,pipe,"INDIRECT",drawCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
     {
@@ -2098,6 +2148,7 @@ stereo_CmdDrawIndexedIndirect(
         lookup_bound_framebuffer(sd, commandBuffer);
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipe);
+    log_depth_draw(sd,commandBuffer,pipe,"INDEXED_INDIRECT",drawCount);
     uint32_t active_view_mask = 0;
     for (uint32_t i = 0; i < sd->cb_track_count; i++)
     {
