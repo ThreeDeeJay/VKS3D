@@ -1391,7 +1391,8 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
         && pCreateInfo->extent.height > 1
         && (pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT);
     STEREO_LOG(
-        "IMAGE_CREATE imageType=%d fmt=%d samples=%d usage=0x%x layers=%u extent=%ux%u flags=0x%x cube=%d array=%d upgrade=%d",
+        "IMAGE_CREATE seq=%llu imageType=%d fmt=%d samples=%d usage=0x%x layers=%u extent=%ux%u flags=0x%x cube=%d array=%d upgrade=%d",
+        (unsigned long long)seq,
         pCreateInfo->imageType,
         pCreateInfo->format,
         pCreateInfo->samples,
@@ -1430,6 +1431,12 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
             "IMG_EXIT passthrough result=%d image=%p",
             r,
             (r == VK_SUCCESS) ? (void *)(uintptr_t)*pImage : NULL);
+        STEREO_LOG(
+            "IMAGE_CREATE_RESULT seq=%llu result=%d image=%p layers=%u",
+            (unsigned long long)seq,
+            r,
+            (void *)(uintptr_t)((r == VK_SUCCESS) ? *pImage : VK_NULL_HANDLE),
+            pCreateInfo->arrayLayers);
         return r;
     }
     STEREO_LOG(
@@ -1572,6 +1579,12 @@ stereo_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
             }
         }
     }
+    STEREO_LOG(
+        "IMAGE_CREATE_RESULT seq=%llu result=%d image=%p layers=%u",
+        (unsigned long long)seq,
+        res,
+        (void *)(uintptr_t)((res == VK_SUCCESS) ? *pImage : VK_NULL_HANDLE),
+        modified.arrayLayers);
     return res;
 }
 
