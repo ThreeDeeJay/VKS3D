@@ -15985,6 +15985,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                     pCI[p].pVertexInputState ?
                     pCI[p].pVertexInputState->vertexBindingDescriptionCount : 0;
                 info->vs_hash = created_vs_hash;
+                info->fs_hash = created_fs_hash;
                 info->gs_module = VK_NULL_HANDLE;
                 info->patched_gs = VK_FALSE;
                 info->gs_hash = 0;

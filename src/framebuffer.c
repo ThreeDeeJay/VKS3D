@@ -1349,8 +1349,8 @@ log_descriptor_draw_state(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,co
 {
     uint32_t i=ensure_descriptor_cb_track(sd,cb);if(i==UINT32_MAX)return;
     StereoPipelineInfo *info=find_pipeline_info(sd,pipe);
-    uint64_t vs_hash=info?info->vs_hash:0,gs_hash=info?info->gs_hash:0;
-    STEREO_LOG("DESCRIPTOR_DRAW_STATE type=%s cb=%p pipe=%p vs_hash=%016llx gs_hash=%016llx layout=%p stages=0x%X buffer_count=%u",type,(void*)cb,(void*)(uintptr_t)pipe,(unsigned long long)vs_hash,(unsigned long long)gs_hash,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,(unsigned)sd->cb_track[i].descriptor_stage_flags,sd->cb_track[i].descriptor_buffer_count);
+    uint64_t vs_hash=info?info->vs_hash:0,fs_hash=info?info->fs_hash:0,gs_hash=info?info->gs_hash:0;
+    STEREO_LOG("DESCRIPTOR_DRAW_STATE type=%s cb=%p pipe=%p vs_hash=%016llx fs_hash=%016llx gs_hash=%016llx layout=%p stages=0x%X buffer_count=%u",type,(void*)cb,(void*)(uintptr_t)pipe,(unsigned long long)vs_hash,(unsigned long long)fs_hash,(unsigned long long)gs_hash,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,(unsigned)sd->cb_track[i].descriptor_stage_flags,sd->cb_track[i].descriptor_buffer_count);
     for(uint32_t set=0;set<32;set++)if(sd->cb_track[i].descriptor_set_valid[set]){uint32_t bi=sd->cb_track[i].descriptor_set_buffer_index[set];STEREO_LOG("DESCRIPTOR_DRAW_SET type=%s cb=%p pipe=%p layout=%p set=%u buffer_index=%u address=0x%llx usage=0x%X offset=%llu",type,(void*)cb,(void*)(uintptr_t)pipe,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,set,bi,(unsigned long long)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_address[bi]:0),(unsigned)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_usage[bi]:0),(unsigned long long)sd->cb_track[i].descriptor_set_offset[set]);}
 }
 
@@ -1555,6 +1555,7 @@ stereo_CmdBindPipeline(
 
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipeline);
+    STEREO_LOG("PIPE_BIND_STATE cb=%p pipe=%p vs_hash=%016llx fs_hash=%016llx gs_hash=%016llx", (void*)commandBuffer, (void*)(uintptr_t)pipeline, (unsigned long long)(info?info->vs_hash:0), (unsigned long long)(info?info->fs_hash:0), (unsigned long long)(info?info->gs_hash:0));
     remember_bound_pipeline(
         sd,
         commandBuffer,

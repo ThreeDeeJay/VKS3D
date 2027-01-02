@@ -586,6 +586,7 @@ typedef struct StereoPipelineInfo
     VkBool32 is_quad;
     uint32_t vertex_binding_count;
     uint64_t vs_hash;
+    uint64_t fs_hash;
     uint64_t gs_hash;
     VkBool32 depth_test_enable;
     VkBool32 depth_write_enable;
