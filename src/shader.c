@@ -15936,23 +15936,32 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
         "[PIPE AFTER DRIVER] res=%d",
         res);
     for (uint32_t p = 0; p < N; p++) {
+        uint64_t created_vs_hash = 0;
+        uint64_t created_fs_hash = 0;
         uint64_t created_gs_hash = 0;
-        for (uint32_t s = 0; s < infos[p].stageCount; s++) {
-            if (infos[p].pStages[s].stage == VK_SHADER_STAGE_GEOMETRY_BIT) {
-                StereoShaderCache hash_tmp;
-                StereoShaderCache *hash_sc = stereo_stage_spv(sd, &infos[p].pStages[s], &hash_tmp);
-                if (hash_sc)
-                    created_gs_hash = hash_spv(hash_sc->spv, hash_sc->words);
+        for (uint32_t s = 0; s < pCI[p].stageCount; s++) {
+            StereoShaderCache hash_tmp;
+            StereoShaderCache *hash_sc = stereo_stage_spv(sd, &pCI[p].pStages[s], &hash_tmp);
+            if (hash_sc) {
+                uint64_t h = hash_spv(hash_sc->spv, hash_sc->words);
+                if (pCI[p].pStages[s].stage == VK_SHADER_STAGE_VERTEX_BIT)
+                    created_vs_hash = h;
+                else if (pCI[p].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+                    created_fs_hash = h;
+                else if (pCI[p].pStages[s].stage == VK_SHADER_STAGE_GEOMETRY_BIT)
+                    created_gs_hash = h;
             }
         }
         STEREO_LOG(
-            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u gs_hash=%016llx rasterizer_discard=%u",
+            "PIPE_CREATED p=%u pipe=%p result=%d rp=%p orig_rp=%p stages=%u vs_hash=%016llx fs_hash=%016llx gs_hash=%016llx rasterizer_discard=%u",
             p,
             (res == VK_SUCCESS) ? (void*)pP[p] : NULL,
             res,
             (void*)infos[p].renderPass,
             (void*)pCI[p].renderPass,
             infos[p].stageCount,
+            (unsigned long long)created_vs_hash,
+            (unsigned long long)created_fs_hash,
             (unsigned long long)created_gs_hash,
             infos[p].pRasterizationState ? (unsigned)infos[p].pRasterizationState->rasterizerDiscardEnable : 0);
         if (res == VK_SUCCESS)
