@@ -699,6 +699,23 @@ typedef struct StereoDevice {
     StereoPipelineInfo *pipeline_info;
     uint32_t pipeline_info_count;
     uint32_t pipeline_info_capacity;
+    /* -- Descriptor-buffer memory mapping -------------------------------- */
+#define MAX_DESCRIPTOR_MEMORY_TRACK 64
+    struct {
+        VkDeviceMemory memory;
+        VkDeviceSize map_offset;
+        VkDeviceSize map_size;
+        void *map_address;
+    } descriptor_memory_track[MAX_DESCRIPTOR_MEMORY_TRACK];
+    uint32_t descriptor_memory_track_count;
+#define MAX_DESCRIPTOR_BUFFER_TRACK 256
+    struct {
+        VkBuffer buffer;
+        VkDeviceMemory memory;
+        VkDeviceSize memory_offset;
+        VkDeviceAddress address;
+    } descriptor_buffer_track[MAX_DESCRIPTOR_BUFFER_TRACK];
+    uint32_t descriptor_buffer_track_count;
     /* -- CommandBuffer -> currently bound graphics pipeline -------- */
 #define MAX_CB_TRACK 4096
     struct {
@@ -836,6 +853,7 @@ VKAPI_ATTR void     VKAPI_CALL stereo_SubmitDebugUtilsMessageEXT(VkInstance, VkD
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo*, const VkAllocationCallbacks*, VkDevice*);
 VKAPI_ATTR void     VKAPI_CALL stereo_DestroyDevice(VkDevice, const VkAllocationCallbacks*);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_MapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void **ppData);
+VKAPI_ATTR void VKAPI_CALL stereo_UnmapMemory(VkDevice device,VkDeviceMemory memory);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_BindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize memoryOffset);
 VKAPI_ATTR VkDeviceAddress VKAPI_CALL stereo_GetBufferDeviceAddress(VkDevice device,const VkBufferDeviceAddressInfo *pInfo);
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL stereo_GetDeviceProcAddr(VkDevice, const char*);

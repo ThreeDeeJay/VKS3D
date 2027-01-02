@@ -448,9 +448,23 @@ stereo_MapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDev
     StereoDevice *sd=stereo_device_from_handle(device);
     if(!sd||!sd->real.MapMemory)return VK_ERROR_DEVICE_LOST;
     VkResult result=sd->real.MapMemory(sd->real_device,memory,offset,size,flags,ppData);
-    if(result==VK_SUCCESS&&ppData&&*ppData)
+    if(result==VK_SUCCESS&&ppData&&*ppData){
+        uint32_t i;
+        for(i=0;i<sd->descriptor_memory_track_count;i++)if(sd->descriptor_memory_track[i].memory==memory)break;
+        if(i==sd->descriptor_memory_track_count&&i<MAX_DESCRIPTOR_MEMORY_TRACK)sd->descriptor_memory_track_count++;
+        if(i<MAX_DESCRIPTOR_MEMORY_TRACK){sd->descriptor_memory_track[i].memory=memory;sd->descriptor_memory_track[i].map_offset=offset;sd->descriptor_memory_track[i].map_size=size;sd->descriptor_memory_track[i].map_address=*ppData;}
         STEREO_LOG("MEMORY_MAP memory=%p offset=%llu size=%llu flags=0x%X address=%p",(void*)(uintptr_t)memory,(unsigned long long)offset,(unsigned long long)size,(unsigned)flags,*ppData);
+    }
     return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL
+stereo_UnmapMemory(VkDevice device,VkDeviceMemory memory)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.UnmapMemory)return;
+    sd->real.UnmapMemory(sd->real_device,memory);
+    for(uint32_t i=0;i<sd->descriptor_memory_track_count;i++)if(sd->descriptor_memory_track[i].memory==memory){sd->descriptor_memory_track[i].map_address=NULL;sd->descriptor_memory_track[i].map_size=0;break;}
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
@@ -459,8 +473,13 @@ stereo_BindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,Vk
     StereoDevice *sd=stereo_device_from_handle(device);
     if(!sd||!sd->real.BindBufferMemory)return VK_ERROR_DEVICE_LOST;
     VkResult result=sd->real.BindBufferMemory(sd->real_device,buffer,memory,memoryOffset);
-    if(result==VK_SUCCESS)
+    if(result==VK_SUCCESS){
+        uint32_t i;
+        for(i=0;i<sd->descriptor_buffer_track_count;i++)if(sd->descriptor_buffer_track[i].buffer==buffer)break;
+        if(i==sd->descriptor_buffer_track_count&&i<MAX_DESCRIPTOR_BUFFER_TRACK)sd->descriptor_buffer_track_count++;
+        if(i<MAX_DESCRIPTOR_BUFFER_TRACK){sd->descriptor_buffer_track[i].buffer=buffer;sd->descriptor_buffer_track[i].memory=memory;sd->descriptor_buffer_track[i].memory_offset=memoryOffset;}
         STEREO_LOG("BUFFER_MEMORY_BIND buffer=%p memory=%p offset=%llu",(void*)(uintptr_t)buffer,(void*)(uintptr_t)memory,(unsigned long long)memoryOffset);
+    }
     return result;
 }
 
@@ -470,6 +489,7 @@ stereo_GetBufferDeviceAddress(VkDevice device,const VkBufferDeviceAddressInfo *p
     StereoDevice *sd=stereo_device_from_handle(device);
     if(!sd||!sd->real.GetBufferDeviceAddress||!pInfo)return 0;
     VkDeviceAddress address=sd->real.GetBufferDeviceAddress(sd->real_device,pInfo);
+    for(uint32_t i=0;i<sd->descriptor_buffer_track_count;i++)if(sd->descriptor_buffer_track[i].buffer==pInfo->buffer){sd->descriptor_buffer_track[i].address=address;break;}
     STEREO_LOG("BUFFER_DEVICE_ADDRESS buffer=%p address=0x%llX",(void*)(uintptr_t)pInfo->buffer,(unsigned long long)address);
     return address;
 }

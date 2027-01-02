@@ -390,6 +390,8 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_GetDescriptorEXT);
     GDPA_WRAP("vkMapMemory",
               stereo_MapMemory);
+    GDPA_WRAP("vkUnmapMemory",
+              stereo_UnmapMemory);
     GDPA_WRAP("vkBindBufferMemory",
               stereo_BindBufferMemory);
     if (!strcmp(pName,"vkGetBufferDeviceAddress")||!strcmp(pName,"vkGetBufferDeviceAddressKHR")) {
