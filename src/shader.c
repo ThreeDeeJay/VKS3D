@@ -1169,10 +1169,10 @@ find_pipeline_info(
     StereoDevice *sd,
     VkPipeline pipeline)
 {
-    for (uint32_t i = 0; i < sd->pipeline_info_count; i++)
+    for (uint32_t i = sd->pipeline_info_count; i > 0; i--)
     {
-        if (sd->pipeline_info[i].pipeline == pipeline)
-            return &sd->pipeline_info[i];
+        if (sd->pipeline_info[i - 1].pipeline == pipeline)
+            return &sd->pipeline_info[i - 1];
     }
 
     return NULL;
@@ -1231,6 +1231,7 @@ remember_bound_pipeline(
             return;
         CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
         uint32_t idx = sd->cb_track_count++;
+        memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
         sd->cb_track[idx].cb = cb;
         sd->cb_track[idx].pipeline = pipe;
         sd->cb_track[idx].render_pass = VK_NULL_HANDLE;
@@ -1259,10 +1260,9 @@ remember_begin_renderpass(
     return;
     CHECK_ARRAY_COUNT(sd->cb_track_count, MAX_CB_TRACK, "cb_track_count");
     uint32_t idx = sd->cb_track_count++;
+    memset(&sd->cb_track[idx], 0, sizeof(sd->cb_track[idx]));
     sd->cb_track[idx].cb = cb;
-    sd->cb_track[idx].pipeline = VK_NULL_HANDLE;
     sd->cb_track[idx].render_pass = rp;
-    sd->cb_track[idx].framebuffer = VK_NULL_HANDLE;
     sd->cb_track[idx].subpass = subpass;
 }
 
@@ -15984,7 +15984,7 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                 info->vertex_binding_count =
                     pCI[p].pVertexInputState ?
                     pCI[p].pVertexInputState->vertexBindingDescriptionCount : 0;
-                info->vs_hash = 0;
+                info->vs_hash = created_vs_hash;
                 info->gs_module = VK_NULL_HANDLE;
                 info->patched_gs = VK_FALSE;
                 info->gs_hash = 0;
@@ -16016,7 +16016,6 @@ stereo_CreateGraphicsPipelines(VkDevice device, VkPipelineCache pc,
                         info->patched_vs =
                             (tmp_mod[p] != VK_NULL_HANDLE &&
                              st->module == tmp_mod[p]);
-                        info->vs_hash = original_vs_hash[p];
                     }
                     if (st->stage == VK_SHADER_STAGE_GEOMETRY_BIT)
                     {

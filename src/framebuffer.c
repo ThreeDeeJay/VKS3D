@@ -1543,17 +1543,17 @@ stereo_CmdBindPipeline(
     extern StereoDevice g_devices[];
     extern uint32_t g_device_count;
 
-    StereoDevice *sd = NULL;
+    StereoDevice *sd = stereo_device_from_command_buffer(commandBuffer);
 
-    VkRenderPass active_rp = VK_NULL_HANDLE;
-    VkFramebuffer active_fb = VK_NULL_HANDLE;
-
-    for (uint32_t i = 0; i < g_device_count; i++)
+    if (!sd)
     {
-        if (g_devices[i].real_device)
+        for (uint32_t i = 0; i < g_device_count; i++)
         {
+            if (g_devices[i].real_device)
+            {
             sd = &g_devices[i];
             break;
+            }
         }
     }
     if (!sd)
