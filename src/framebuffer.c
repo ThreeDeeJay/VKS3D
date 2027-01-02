@@ -1347,8 +1347,8 @@ ensure_descriptor_cb_track(StereoDevice *sd,VkCommandBuffer cb)
 static void
 log_descriptor_draw_state(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,const char *type)
 {
-    uint32_t i=ensure_descriptor_cb_track(sd,cb);if(i==UINT32_MAX)return;
-    uint64_t vs_hash=0,gs_hash=0;
+    StereoPipelineInfo *info=find_pipeline_info(sd,pipe);
+    uint64_t vs_hash=info?info->vs_hash:0,gs_hash=info?info->gs_hash:0;
     for(uint32_t p=0;p<sd->pipeline_info_count;p++){
         if(sd->pipeline_info[p].pipeline==pipe){
             vs_hash=sd->pipeline_info[p].vs_hash;
@@ -1559,15 +1559,6 @@ stereo_CmdBindPipeline(
     if (!sd)
     return;
 
-    for (uint32_t i = 0; i < sd->cb_track_count; i++)
-    {
-        if (sd->cb_track[i].cb == commandBuffer)
-        {
-            active_rp = sd->cb_track[i].render_pass;
-            active_fb = sd->cb_track[i].framebuffer;
-            break;
-        }
-    }
     StereoPipelineInfo *info =
         find_pipeline_info(sd, pipeline);
     remember_bound_pipeline(
