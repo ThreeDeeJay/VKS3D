@@ -1348,15 +1348,15 @@ static void
 log_descriptor_draw_state(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,const char *type)
 {
     uint32_t i=ensure_descriptor_cb_track(sd,cb);if(i==UINT32_MAX)return;
-    uint64_t vs_hash=0,fs_hash=0;
+    uint64_t vs_hash=0,gs_hash=0;
     for(uint32_t p=0;p<sd->pipeline_info_count;p++){
         if(sd->pipeline_info[p].pipeline==pipe){
             vs_hash=sd->pipeline_info[p].vs_hash;
-            fs_hash=sd->pipeline_info[p].fs_hash;
+            gs_hash=sd->pipeline_info[p].gs_hash;
             break;
         }
     }
-    STEREO_LOG("DESCRIPTOR_DRAW_STATE type=%s cb=%p pipe=%p vs_hash=%016llx fs_hash=%016llx layout=%p stages=0x%X buffer_count=%u",type,(void*)cb,(void*)(uintptr_t)pipe,(unsigned long long)vs_hash,(unsigned long long)fs_hash,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,(unsigned)sd->cb_track[i].descriptor_stage_flags,sd->cb_track[i].descriptor_buffer_count);
+    STEREO_LOG("DESCRIPTOR_DRAW_STATE type=%s cb=%p pipe=%p vs_hash=%016llx gs_hash=%016llx layout=%p stages=0x%X buffer_count=%u",type,(void*)cb,(void*)(uintptr_t)pipe,(unsigned long long)vs_hash,(unsigned long long)gs_hash,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,(unsigned)sd->cb_track[i].descriptor_stage_flags,sd->cb_track[i].descriptor_buffer_count);
     for(uint32_t set=0;set<32;set++)if(sd->cb_track[i].descriptor_set_valid[set]){uint32_t bi=sd->cb_track[i].descriptor_set_buffer_index[set];STEREO_LOG("DESCRIPTOR_DRAW_SET type=%s cb=%p pipe=%p layout=%p set=%u buffer_index=%u address=0x%llx usage=0x%X offset=%llu",type,(void*)cb,(void*)(uintptr_t)pipe,(void*)(uintptr_t)sd->cb_track[i].descriptor_layout,set,bi,(unsigned long long)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_address[bi]:0),(unsigned)(bi<sd->cb_track[i].descriptor_buffer_count?sd->cb_track[i].descriptor_buffer_usage[bi]:0),(unsigned long long)sd->cb_track[i].descriptor_set_offset[set]);}
 }
 
