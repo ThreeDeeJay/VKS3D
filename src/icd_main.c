@@ -388,6 +388,21 @@ stereo_GetDeviceProcAddr(VkDevice device, const char *pName)
               stereo_CmdBindDescriptorSets);
     GDPA_WRAP("vkGetDescriptorEXT",
               stereo_GetDescriptorEXT);
+    GDPA_WRAP("vkMapMemory",
+              stereo_MapMemory);
+    GDPA_WRAP("vkBindBufferMemory",
+              stereo_BindBufferMemory);
+    if (!strcmp(pName,"vkGetBufferDeviceAddress")||!strcmp(pName,"vkGetBufferDeviceAddressKHR")) {
+        extern StereoDevice g_devices[];
+        extern uint32_t g_device_count;
+        for (uint32_t i=0;i<g_device_count;i++) {
+            if (g_devices[i].real_device==device|| (VkDevice)(uintptr_t)&g_devices[i]==device) {
+                if (!g_devices[i].real.GetBufferDeviceAddress)return NULL;
+                return (PFN_vkVoidFunction)stereo_GetBufferDeviceAddress;
+            }
+        }
+        return NULL;
+    }
     GDPA_WRAP("vkGetDescriptorSetLayoutSizeEXT",
               stereo_GetDescriptorSetLayoutSizeEXT);
     GDPA_WRAP("vkGetDescriptorSetLayoutBindingOffsetEXT",

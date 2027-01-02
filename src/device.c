@@ -441,3 +441,35 @@ stereo_DestroyDevice(VkDevice device, const VkAllocationCallbacks *pAllocator)
     stereo_device_free(device);
     STEREO_LOG("Device destroyed: %p", (void*)device);
 }
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_MapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void **ppData)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.MapMemory)return VK_ERROR_DEVICE_LOST;
+    VkResult result=sd->real.MapMemory(sd->real_device,memory,offset,size,flags,ppData);
+    if(result==VK_SUCCESS&&ppData&&*ppData)
+        STEREO_LOG("MEMORY_MAP memory=%p offset=%llu size=%llu flags=0x%X address=%p",(void*)(uintptr_t)memory,(unsigned long long)offset,(unsigned long long)size,(unsigned)flags,*ppData);
+    return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL
+stereo_BindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize memoryOffset)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.BindBufferMemory)return VK_ERROR_DEVICE_LOST;
+    VkResult result=sd->real.BindBufferMemory(sd->real_device,buffer,memory,memoryOffset);
+    if(result==VK_SUCCESS)
+        STEREO_LOG("BUFFER_MEMORY_BIND buffer=%p memory=%p offset=%llu",(void*)(uintptr_t)buffer,(void*)(uintptr_t)memory,(unsigned long long)memoryOffset);
+    return result;
+}
+
+VKAPI_ATTR VkDeviceAddress VKAPI_CALL
+stereo_GetBufferDeviceAddress(VkDevice device,const VkBufferDeviceAddressInfo *pInfo)
+{
+    StereoDevice *sd=stereo_device_from_handle(device);
+    if(!sd||!sd->real.GetBufferDeviceAddress||!pInfo)return 0;
+    VkDeviceAddress address=sd->real.GetBufferDeviceAddress(sd->real_device,pInfo);
+    STEREO_LOG("BUFFER_DEVICE_ADDRESS buffer=%p address=0x%llX",(void*)(uintptr_t)pInfo->buffer,(unsigned long long)address);
+    return address;
+}

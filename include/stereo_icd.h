@@ -835,6 +835,9 @@ VKAPI_ATTR void     VKAPI_CALL stereo_DestroyDebugUtilsMessengerEXT(VkInstance, 
 VKAPI_ATTR void     VKAPI_CALL stereo_SubmitDebugUtilsMessageEXT(VkInstance, VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT*);
 VKAPI_ATTR VkResult VKAPI_CALL stereo_CreateDevice(VkPhysicalDevice, const VkDeviceCreateInfo*, const VkAllocationCallbacks*, VkDevice*);
 VKAPI_ATTR void     VKAPI_CALL stereo_DestroyDevice(VkDevice, const VkAllocationCallbacks*);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_MapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void **ppData);
+VKAPI_ATTR VkResult VKAPI_CALL stereo_BindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize memoryOffset);
+VKAPI_ATTR VkDeviceAddress VKAPI_CALL stereo_GetBufferDeviceAddress(VkDevice device,const VkBufferDeviceAddressInfo *pInfo);
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL stereo_GetDeviceProcAddr(VkDevice, const char*);
 void stereo_track_image_view(StereoDevice *, VkImageView, const VkImageViewCreateInfo *);
 bool stereo_lookup_image_view(StereoDevice *, VkImageView, StereoImageViewTrack *);
