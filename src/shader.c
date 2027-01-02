@@ -7283,10 +7283,10 @@ fs_prescan(
         {
             FsCallInfo *call =
                 &s->calls[cidx];
-            STEREO_LOG(
-                "FS_CALL_CHECK param=%u arg=%u",
-                call->parameter_id,
-                call->argument_var);
+          //STEREO_LOG(
+          //    "FS_CALL_CHECK param=%u arg=%u",
+          //    call->parameter_id,
+          //    call->argument_var);
             if (load->owner_var ==
                 call->parameter_id)
             {
