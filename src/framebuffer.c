@@ -1349,10 +1349,10 @@ log_descriptor_draw_state(StereoDevice *sd,VkCommandBuffer cb,VkPipeline pipe,co
 {
     uint32_t i=ensure_descriptor_cb_track(sd,cb);if(i==UINT32_MAX)return;
     uint64_t vs_hash=0,fs_hash=0;
-    for(uint32_t p=0;p<sd->pipeline_count;p++){
-        if(sd->pipelines[p].pipeline==pipe){
-            vs_hash=sd->pipelines[p].vs_hash;
-            fs_hash=sd->pipelines[p].fs_hash;
+    for(uint32_t p=0;p<sd->pipeline_info_count;p++){
+        if(sd->pipeline_info[p].pipeline==pipe){
+            vs_hash=sd->pipeline_info[p].vs_hash;
+            fs_hash=sd->pipeline_info[p].fs_hash;
             break;
         }
     }
